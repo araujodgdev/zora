@@ -41,13 +41,13 @@ function SelectTrigger({
   const uiMode = useUiMode()
   const seed = useClaySeed()
 
-  // Fun mode: a cream clay button, the value and chevron in raised lettering.
+  // Fun mode: a stone clay button, the value and chevron in raised lettering.
   if (uiMode === "fun") {
     return (
       <SelectPrimitive.Trigger
         data-slot="select-trigger"
         data-size="sm"
-        className={cn("clay-btn clay-cream justify-between", className)}
+        className={cn("clay-btn clay-stone justify-between", className)}
         {...props}
         style={{ ...seed, ...props.style }}
       >

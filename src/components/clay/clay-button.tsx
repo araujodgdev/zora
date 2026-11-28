@@ -2,7 +2,7 @@ import * as React from 'react'
 import { cn } from 'cn'
 import { Slot } from 'radix-ui'
 
-export const CLAY_COLORS = ['lime', 'cream', 'sky', 'pink', 'butter', 'coral', 'violet', 'charcoal'] as const
+export const CLAY_COLORS = ['lime', 'cream', 'stone', 'sky', 'pink', 'butter', 'coral', 'violet', 'charcoal'] as const
 export type ClayColor = (typeof CLAY_COLORS)[number]
 
 export const CLAY_BUTTON_SIZES = ['sm', 'md', 'lg', 'icon'] as const

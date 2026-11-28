@@ -1,7 +1,19 @@
 import * as React from "react"
 import { cn } from "cn"
+import { ClayTextarea } from "@/components/clay/clay-input"
+import { useUiMode } from "@/lib/ui-mode"
+
+/** Inline-edited text (a transparent heading, like the item title) stays classic in fun mode. */
+const isInlineEdit = (className?: string) => /\bbg-transparent\b/.test(className ?? "")
 
 function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
+  const uiMode = useUiMode()
+
+  // Fun mode: the clay field with a textarea in its groove.
+  if (uiMode === "fun" && !isInlineEdit(className)) {
+    return <ClayTextarea data-slot="textarea" className={className} {...props} size="sm" color="stone" />
+  }
+
   return (
     <textarea
       data-slot="textarea"

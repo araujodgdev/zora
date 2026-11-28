@@ -12,7 +12,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   // Fun mode: the clay field (a groove pressed into a slab). `className`
   // sizes the slab; every other prop goes to the <input>.
   if (uiMode === "fun" && !CLASSIC_ONLY_TYPES.has(type ?? "text")) {
-    return <ClayInput data-slot="input" type={type} className={className} {...props} size="sm" color="cream" />
+    return <ClayInput data-slot="input" type={type} className={className} {...props} size="sm" color="stone" />
   }
 
   return (

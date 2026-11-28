@@ -51,3 +51,30 @@ export function ClayInput({
     </div>
   )
 }
+
+export type ClayTextareaProps = React.ComponentProps<'textarea'> & {
+  /** The colour of the slab. Cream by default; the rim turns lime on focus. */
+  color?: ClayColor
+  size?: ClayInputSize
+}
+
+/**
+ * A multi-line field in clay: the same slab and groove as `ClayInput`, with
+ * a `<textarea>` in the groove. `className` sizes the slab (`min-h-40`); the
+ * textarea fills it. Every other prop goes to the `<textarea>`.
+ */
+export function ClayTextarea({ color = 'cream', size = 'md', className, ...props }: ClayTextareaProps) {
+  const seed = useClaySeed()
+  return (
+    <div
+      data-slot="clay-textarea"
+      data-size={size}
+      className={cn('clay-field', `clay-${color}`, className)}
+      style={seed}
+    >
+      <div className={cn('clay-field-groove', `clay-${color}`)}>
+        <textarea className="clay-field-input clay-field-textarea" {...props} />
+      </div>
+    </div>
+  )
+}

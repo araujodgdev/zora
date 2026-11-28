@@ -42,6 +42,7 @@ export const Route = createFileRoute('/ui')({
 const COLOR_LABELS: Record<(typeof CLAY_COLORS)[number], string> = {
   lime: 'Lima',
   cream: 'Creme',
+  stone: 'Pedra',
   sky: 'Céu',
   pink: 'Chiclete',
   butter: 'Manteiga',

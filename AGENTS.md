@@ -267,8 +267,10 @@ both palettes.
   showcase at the public, unlisted `/ui`): UI components made of plasticine,
   after the clay films. `ClayButton`, `ClayInput`, `ClaySwitch`,
   `ClayCheckbox`, `ClayTabs*` (on Radix Tabs), `ClayCard*`, `ClayBadge`,
-  `ClayProgress`. Colours are `CLAY_COLORS` (lime is the action colour); a
-  piece keeps its colour in both themes, sizes are in `em`.
+  `ClayProgress`, `ClayTextarea`. Colours are `CLAY_COLORS` (lime is the
+  action colour; `stone` is the neutral putty the app uses for fields and
+  quiet controls); a piece keeps its colour in both themes, sizes are in
+  `em`.
 - **Nothing is smooth or glossy.** Every body is a `::before` with lit relief
   maps (lumps, thumb smears, pits) and the `clay-wobble` edge; drawn marks,
   icons and lettering get the `clay-relief` filter, rolled marks (the tick)
@@ -280,11 +282,14 @@ both palettes.
   switched from the sidebar ("Modo Fun" / "Modo clássico"), kept in the
   `zora_ui` cookie and read during SSR like the theme (`<html data-ui>`).
   `ui/button` (all but ghost and link), `ui/input` (text fields),
+  `ui/textarea` (not inline-edit ones with `bg-transparent`),
   `ui/checkbox`, `ui/badge` (not `asChild`), `ui/card` (`.clay-surface`) and
   `ChannelBadge`/`StatusBadge` render their clay versions in fun mode, and
-  `app.css` warms the surface tokens under `html[data-ui='fun']`. Classic
+  `app.css` sets the surface tokens under `html[data-ui='fun']`: neutral
+  greys in light (never beige: the colour is in the clay pieces), a little
+  warmer in dark. Classic
   mode is unchanged. New shared primitives should do the same with
-  `useUiMode()`. `ui/select`'s trigger becomes a cream clay button.
+  `useUiMode()`. `ui/select`'s trigger becomes a stone clay button.
 - **Fun-mode skins** (end of `clay.css`, unlayered so they beat utilities):
   markup that is not a Clay component is painted as clay by ARIA or
   data-slot (toggle groups and `role="tablist"` rows become a tray with a
@@ -292,7 +297,8 @@ both palettes.
   gets soft relief) or by a marker class: `clay-panel` (a big slab, soft
   relief: the analytics sections), `clay-bar` (chart bars),
   `clay-chip-on` (a selected chip), `clay-native-select` (native
-  `<select>`). Large surfaces behind text use the `-soft` relief maps;
+  `<select>`). Menus, select lists, popovers, dialogs and sheets are clay
+  panels; their highlighted item is lime clay; tooltips are charcoal clay. Large surfaces behind text use the `-soft` relief maps;
   full relief there reads as dirt.
 
 ## The content data layer (use this, do not re-implement it)

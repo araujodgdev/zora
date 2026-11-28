@@ -32,7 +32,7 @@ const badgeVariants = cva(
 const CLAY_VARIANT_COLORS: Partial<Record<NonNullable<VariantProps<typeof badgeVariants>["variant"]>, ClayColor>> = {
   default: "lime",
   secondary: "charcoal",
-  outline: "cream",
+  outline: "stone",
   destructive: "coral",
 }
 

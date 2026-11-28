@@ -120,7 +120,7 @@ function RootDocument({ children }: { children: ReactNode }) {
 /** The canvas colour per look and theme, for the browser and installed-app chrome. */
 const THEME_COLORS = {
   classic: { dark: '#000000', light: '#f4f4f4' },
-  fun: { dark: '#1b1a19', light: '#efe9de' },
+  fun: { dark: '#1b1a19', light: '#f1f1ef' },
 } as const
 
 function RootHtml({ children }: { children: ReactNode }) {

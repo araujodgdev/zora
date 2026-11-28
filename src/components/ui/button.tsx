@@ -46,7 +46,7 @@ const buttonVariants = cva(
 const CLAY_VARIANT_COLORS: Partial<Record<NonNullable<VariantProps<typeof buttonVariants>["variant"]>, ClayColor>> = {
   default: "lime",
   secondary: "charcoal",
-  outline: "cream",
+  outline: "stone",
   destructive: "coral",
 }
 

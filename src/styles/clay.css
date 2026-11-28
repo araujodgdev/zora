@@ -20,7 +20,7 @@
 
 @layer components {
     .clay-table {
-        --clay-table: #efe9de;
+        --clay-table: #f1f1ef;
         --clay-table-ink: #0e1318;
         background-color: var(--clay-table);
         color: var(--clay-table-ink);
@@ -33,6 +33,8 @@
     /* Colours of clay. `--clay` is the body, `--clay-ink` the lettering. */
     .clay-lime { --clay: #a7f175; --clay-ink: #0e1318; }
     .clay-cream { --clay: #efe6d4; --clay-ink: #0e1318; }
+    /* A neutral putty: fields and quiet controls in the app, where cream would tint everything. */
+    .clay-stone { --clay: #e8e8e4; --clay-ink: #0e1318; }
     .clay-sky { --clay: #5cc8ff; --clay-ink: #0e1318; }
     .clay-pink { --clay: #ff8ad8; --clay-ink: #0e1318; }
     .clay-butter { --clay: #f5c04a; --clay-ink: #0e1318; }
@@ -970,7 +972,7 @@
  */
 @layer components {
     .clay-surface {
-        --clay: #f4eee3;
+        --clay: #fafaf9;
         --clay-ink: var(--foreground);
         --clay-depth: 0.2em;
         --clay-wobble: url(#clay-wobble-soft);
@@ -1007,8 +1009,8 @@
  * applies in classic mode.
  */
 html[data-ui='fun'] {
-    --clay-tray: #e7dfd0;
-    --clay-panel: #f4eee3;
+    --clay-tray: #e4e4e0;
+    --clay-panel: #fafaf9;
 }
 html.dark[data-ui='fun'] {
     --clay-tray: #2c2a27;
@@ -1028,7 +1030,7 @@ html[data-ui='fun'] :is(
     --clay-ink: #0e1318;
 }
 html[data-ui='fun'] select.clay-native-select {
-    --clay: #efe6d4;
+    --clay: #e8e8e4;
     --clay-ink: #0e1318;
 }
 html[data-ui='fun'] :is(
@@ -1093,8 +1095,19 @@ html[data-ui='fun'] [data-slot='toggle-group-item'][data-state='off'] {
     background-color: transparent;
 }
 
-/* Panels (analytics sections): a big slab, with the soft relief. */
-html[data-ui='fun'] .clay-panel {
+/* Panels: a big slab, with the soft relief. The analytics sections (by class)
+   and every floating surface: menus, select lists, popovers, dialogs,
+   sheets. */
+html[data-ui='fun'] :is(
+        .clay-panel,
+        [data-slot='dropdown-menu-content'],
+        [data-slot='dropdown-menu-sub-content'],
+        [data-slot='select-content'],
+        [data-slot='popover-content'],
+        [data-slot='hover-card-content'],
+        [data-slot='dialog-content'],
+        [data-slot='sheet-content']
+    ) {
     --clay: var(--clay-panel);
     --clay-edge: color-mix(in oklab, var(--clay), black 30%);
     background-color: var(--clay);
@@ -1134,4 +1147,99 @@ html[data-ui='fun'] [data-slot='sidebar-menu-button']:not([data-active='true']):
 }
 html[data-ui='fun'] [data-slot='sidebar-menu-button'] > svg {
     filter: url(#clay-relief);
+}
+
+/* The multi-line field (`ClayTextarea`): the groove stretches, the text
+   starts at the top and the textarea fills the slab. */
+@layer components {
+    .clay-field:has(.clay-field-textarea) .clay-field-groove {
+        align-items: stretch;
+        padding-block: 0.6em;
+    }
+    .clay-field-textarea {
+        min-height: 3lh;
+        resize: vertical;
+        line-height: 1.5;
+        font-weight: 500;
+        field-sizing: content;
+    }
+}
+
+/* Floating surfaces sit above the page: a deeper shadow, and the panel
+   colour of the popover token (lighter than the cards on light). */
+html[data-ui='fun'] :is(
+        [data-slot='dropdown-menu-content'],
+        [data-slot='dropdown-menu-sub-content'],
+        [data-slot='select-content'],
+        [data-slot='popover-content'],
+        [data-slot='hover-card-content'],
+        [data-slot='dialog-content'],
+        [data-slot='sheet-content']
+    ) {
+    --clay: var(--popover);
+    border-color: transparent;
+    box-shadow:
+        inset 0 0.08rem 0.24rem color-mix(in oklab, white 14%, transparent),
+        inset -0.06rem -0.12rem 0.26rem color-mix(in oklab, var(--clay-edge) 30%, transparent),
+        0 0.2rem 0.05rem var(--clay-edge),
+        0 1rem 2rem -0.5rem rgb(0 0 0 / 0.35);
+}
+/* Sheets hug a screen edge: only the free corners are rounded. */
+html[data-ui='fun'] [data-slot='sheet-content'] {
+    border-radius: 0 1.4rem 1.5rem 0 / 0 1.5rem 1.4rem 0;
+}
+
+/* The highlighted item of a menu or a select list: a piece of lime clay. */
+html[data-ui='fun'] :is(
+        [data-slot='dropdown-menu-item'],
+        [data-slot='dropdown-menu-checkbox-item'],
+        [data-slot='dropdown-menu-radio-item'],
+        [data-slot='select-item']
+    )[data-highlighted] {
+    --clay: #a7f175;
+    --clay-hi: color-mix(in oklab, var(--clay), white 22%);
+    --clay-lo: color-mix(in oklab, var(--clay), black 12%);
+    --clay-edge: color-mix(in oklab, var(--clay), black 30%);
+    color: #0e1318;
+    font-weight: 600;
+    border-radius: 0.7em 0.85em 0.75em 0.9em / 0.8em 0.7em 0.85em 0.75em;
+    background-color: var(--clay);
+    background-image:
+        var(--clay-pits),
+        var(--clay-smears),
+        var(--clay-lumps),
+        radial-gradient(140% 190% at 32% 0%, var(--clay-hi) 0%, var(--clay) 45%, var(--clay-lo) 100%);
+    background-size: 140px, 280px, 320px, 100% 100%;
+    background-blend-mode: soft-light, soft-light, soft-light, normal;
+    box-shadow:
+        inset 0 0.08em 0.2em color-mix(in oklab, white 25%, transparent),
+        0 0.08em 0.03em var(--clay-edge);
+}
+/* shadcn colours the item's children directly; on lime they take the ink. */
+html[data-ui='fun'] :is(
+        [data-slot='dropdown-menu-item'],
+        [data-slot='dropdown-menu-checkbox-item'],
+        [data-slot='dropdown-menu-radio-item'],
+        [data-slot='select-item']
+    )[data-highlighted] * {
+    color: inherit;
+}
+
+/* Tooltips: a small pill of charcoal clay. */
+html[data-ui='fun'] [data-slot='tooltip-content'] {
+    --clay: #34322f;
+    color: #efe9de;
+    border-radius: 0.7em 0.85em 0.75em 0.9em / 0.8em 0.7em 0.85em 0.75em;
+    background-color: var(--clay);
+    background-image: var(--clay-pits), var(--clay-smears);
+    background-size: 140px, 280px;
+    background-blend-mode: soft-light, soft-light;
+    box-shadow:
+        inset 0 0.06em 0.16em color-mix(in oklab, white 12%, transparent),
+        0 0.1em 0.03em #1d1c1a,
+        0 0.4rem 0.8rem -0.3rem rgb(0 0 0 / 0.35);
+}
+html[data-ui='fun'] [data-slot='tooltip-content'] [class*='rotate-45'] {
+    background-color: #34322f;
+    fill: #34322f;
 }

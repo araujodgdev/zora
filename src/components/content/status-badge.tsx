@@ -30,7 +30,7 @@ export function StatusBadge({ status, className, ...props }: StatusBadgeProps) {
       <ClayBadge
         {...props}
         size="sm"
-        color="cream"
+        color="stone"
         data-status={status}
         dotClay={`var(--status-${status})`}
         className={className}
