@@ -4,6 +4,8 @@ import type { FeatureFlagKey, FeatureFlagState } from './feature-flags'
 import {
   getMyFeatureFlags,
   listAdminFeatureFlags,
+  removeFeatureFlagUser,
+  setFeatureFlagUser,
   updateFeatureFlag,
 } from './feature-flags.functions'
 
@@ -22,7 +24,7 @@ export function myFeatureFlagsQueryOptions() {
   })
 }
 
-/** Every flag with its state (platform admins only). */
+/** Every flag with its state and per-user overrides (platform admins only). */
 export function adminFeatureFlagsQueryOptions() {
   return queryOptions({
     queryKey: featureFlagKeys.admin(),
@@ -44,6 +46,27 @@ export function useUpdateFeatureFlag() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (data: { key: string; state: FeatureFlagState }) => updateFeatureFlag({ data }),
+    onError: (error) => toast.error(error.message),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: featureFlagKeys.all }),
+  })
+}
+
+/** Grants or blocks a flag for one user (by email) from the admin panel. */
+export function useSetFeatureFlagUser() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (data: { key: string; email: string; enabled: boolean }) =>
+      setFeatureFlagUser({ data }),
+    onError: (error) => toast.error(error.message),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: featureFlagKeys.all }),
+  })
+}
+
+/** Removes a per-user override from the admin panel. */
+export function useRemoveFeatureFlagUser() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (data: { key: string; userId: string }) => removeFeatureFlagUser({ data }),
     onError: (error) => toast.error(error.message),
     onSettled: () => queryClient.invalidateQueries({ queryKey: featureFlagKeys.all }),
   })

@@ -3,6 +3,7 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -476,4 +477,27 @@ export const featureFlag = sqliteTable(
     updatedById: text('updated_by_id').references(() => user.id, { onDelete: 'set null' }),
   },
   (table) => [check('feature_flag_state_valid', oneOf(table.state, FEATURE_FLAG_STATES))],
+)
+
+/**
+ * Per-user overrides for platform feature flags (`@/lib/feature-flags`).
+ * Overrides take effect whenever the flag is not globally `off` (kill switch):
+ * - Under `admins`, `enabled = true` grants access to a specific user.
+ * - Under `on`, `enabled = false` revokes access for a specific user.
+ */
+export const featureFlagUser = sqliteTable(
+  'feature_flag_user',
+  {
+    flagKey: text('flag_key').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    updatedAt: instant('updated_at').notNull().default(now),
+    updatedById: text('updated_by_id').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.flagKey, table.userId] }),
+    index('feature_flag_user_user_idx').on(table.userId),
+  ],
 )

@@ -1163,6 +1163,17 @@ html[data-ui='fun'] [data-slot='sidebar-menu-button'] > svg {
         font-weight: 500;
         field-sizing: content;
     }
+    /* One growing line (the assistant's composer): the textarea scrolls past
+       about six lines instead of the slab being cut. */
+    .clay-field[data-compact] .clay-field-textarea {
+        min-height: 1lh;
+        max-height: 6lh;
+        resize: none;
+        overflow-y: auto;
+    }
+    .clay-field[data-compact]:has(.clay-field-textarea) .clay-field-groove {
+        align-items: center;
+    }
 }
 
 /* Floating surfaces sit above the page: a deeper shadow, and the panel
@@ -1242,4 +1253,70 @@ html[data-ui='fun'] [data-slot='tooltip-content'] {
 html[data-ui='fun'] [data-slot='tooltip-content'] [class*='rotate-45'] {
     background-color: #34322f;
     fill: #34322f;
+}
+
+/*
+ * Fun-mode cursor: classic OS cursors sculpted in 3D claymation plasticine
+ * (32px + 64px @2x Retina) — cream clay arrow, Zora lime pointing hand,
+ * cream open hand and Zora lime grabbing hand, each with a rolled charcoal
+ * clay rim for crisp contrast on light and dark surfaces. Native text and
+ * resize cursors stay untouched so editing and resizing remain precise.
+ */
+html[data-ui='fun'] {
+    --clay-cursor-default: url('../assets/brand/cursors/clay-default-32.png') 5 2, default;
+    --clay-cursor-pointer: url('../assets/brand/cursors/clay-pointer-32.png') 12 2, pointer;
+    --clay-cursor-grab: url('../assets/brand/cursors/clay-grab-32.png') 16 16, grab;
+    --clay-cursor-grabbing: url('../assets/brand/cursors/clay-grabbing-32.png') 16 16, grabbing;
+    cursor: var(--clay-cursor-default);
+}
+@supports (cursor: image-set(url('../assets/brand/cursors/clay-default-32.png') 1x)) {
+    html[data-ui='fun'] {
+        --clay-cursor-default: image-set(
+                url('../assets/brand/cursors/clay-default-32.png') 1x,
+                url('../assets/brand/cursors/clay-default-64.png') 2x
+            )
+            5 2, default;
+        --clay-cursor-pointer: image-set(
+                url('../assets/brand/cursors/clay-pointer-32.png') 1x,
+                url('../assets/brand/cursors/clay-pointer-64.png') 2x
+            )
+            12 2, pointer;
+        --clay-cursor-grab: image-set(
+                url('../assets/brand/cursors/clay-grab-32.png') 1x,
+                url('../assets/brand/cursors/clay-grab-64.png') 2x
+            )
+            16 16, grab;
+        --clay-cursor-grabbing: image-set(
+                url('../assets/brand/cursors/clay-grabbing-32.png') 1x,
+                url('../assets/brand/cursors/clay-grabbing-64.png') 2x
+            )
+            16 16, grabbing;
+    }
+}
+html[data-ui='fun'] :is(
+    a[href],
+    button:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    select:not(:disabled),
+    summary,
+    label[for],
+    input[type='checkbox']:not(:disabled),
+    input[type='radio']:not(:disabled),
+    .clay-btn:not(:disabled),
+    .cursor-pointer
+) {
+    cursor: var(--clay-cursor-pointer);
+}
+html[data-ui='fun'] :is(.zora-drag-handle, .cursor-grab) {
+    cursor: var(--clay-cursor-grab);
+}
+html[data-ui='fun'] :is(.zora-drag-handle:active, .cursor-grab:active, .cursor-grabbing) {
+    cursor: var(--clay-cursor-grabbing);
+}
+html[data-ui='fun'] :is(
+    input:not([type='checkbox']):not([type='radio']):not([type='button']):not([type='submit']):not([type='reset']),
+    textarea,
+    [contenteditable='true']
+) {
+    cursor: text;
 }

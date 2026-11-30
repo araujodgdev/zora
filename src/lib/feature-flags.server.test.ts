@@ -5,11 +5,14 @@ import { featureFlag, user } from '../db/schema'
 import { isFlagOn } from './feature-flags'
 import type { FeatureFlagDefinition } from './feature-flags'
 import {
+  FeatureFlagUserNotFoundError,
   UnknownFeatureFlagError,
   isFeatureEnabled,
   listFeatureFlags,
+  removeFeatureFlagUserOverride,
   resolveFeatureFlags,
   setFeatureFlagState,
+  setFeatureFlagUserOverride,
 } from './feature-flags.server'
 import { isPlatformAdmin } from './platform-admin.server'
 
@@ -29,21 +32,31 @@ describe('feature flags', () => {
   })
   beforeEach(async () => {
     await resetDatabase(db)
-    await db.insert(user).values({
-      id: 'admin-1',
-      name: 'Admin',
-      email: 'contatodoug.a@gmail.com',
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
+    await db.insert(user).values([
+      {
+        id: 'admin-1',
+        name: 'Admin',
+        email: 'contatodoug.a@gmail.com',
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: 'user-1',
+        name: 'Maria',
+        email: 'maria@example.com',
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ])
   })
 
   it('lists every declared flag, off until set', async () => {
     const flags = await listFeatureFlags(db, FLAGS)
-    expect(flags.map((flag) => [flag.key, flag.state, flag.updatedAt])).toEqual([
-      ['alpha', 'off', null],
-      ['beta', 'off', null],
+    expect(flags.map((flag) => [flag.key, flag.state, flag.updatedAt, flag.users])).toEqual([
+      ['alpha', 'off', null, []],
+      ['beta', 'off', null, []],
     ])
   })
 
@@ -61,23 +74,76 @@ describe('feature flags', () => {
     await expect(setFeatureFlagState(db, 'nope', 'on', 'admin-1', FLAGS)).rejects.toBeInstanceOf(
       UnknownFeatureFlagError,
     )
+    await expect(
+      setFeatureFlagUserOverride(db, 'nope', 'maria@example.com', true, 'admin-1', FLAGS),
+    ).rejects.toBeInstanceOf(UnknownFeatureFlagError)
   })
 
   it('resolves states per audience', async () => {
     await setFeatureFlagState(db, 'alpha', 'admins', 'admin-1', FLAGS)
     await setFeatureFlagState(db, 'beta', 'on', 'admin-1', FLAGS)
-    expect(await resolveFeatureFlags(db, false, FLAGS)).toEqual({ alpha: false, beta: true })
-    expect(await resolveFeatureFlags(db, true, FLAGS)).toEqual({ alpha: true, beta: true })
-    expect(await isFeatureEnabled(db, 'alpha', false)).toBe(false)
-    expect(await isFeatureEnabled(db, 'alpha', true)).toBe(true)
-    expect(await isFeatureEnabled(db, 'missing', true)).toBe(false)
+    expect(await resolveFeatureFlags(db, 'user-1', false, FLAGS)).toEqual({
+      alpha: false,
+      beta: true,
+    })
+    expect(await resolveFeatureFlags(db, 'admin-1', true, FLAGS)).toEqual({
+      alpha: true,
+      beta: true,
+    })
+    expect(await isFeatureEnabled(db, 'alpha', 'user-1', false)).toBe(false)
+    expect(await isFeatureEnabled(db, 'alpha', 'admin-1', true)).toBe(true)
+    expect(await isFeatureEnabled(db, 'missing', 'admin-1', true)).toBe(false)
   })
 
-  it('keeps the flag when its author is deleted', async () => {
+  it('grants and blocks specific users via overrides, while global off stays a kill switch', async () => {
+    // Allow user-1 while flag is `admins` (email matching ignores case/spaces).
+    await setFeatureFlagState(db, 'alpha', 'admins', 'admin-1', FLAGS)
+    const updated = await setFeatureFlagUserOverride(
+      db,
+      'alpha',
+      '  MARIA@Example.com ',
+      true,
+      'admin-1',
+      FLAGS,
+    )
+    expect(updated.users).toMatchObject([
+      { userId: 'user-1', name: 'Maria', email: 'maria@example.com', enabled: true },
+    ])
+    expect(await isFeatureEnabled(db, 'alpha', 'user-1', false)).toBe(true)
+    expect(await resolveFeatureFlags(db, 'user-1', false, FLAGS)).toEqual({
+      alpha: true,
+      beta: false,
+    })
+
+    // Global `off` overrides everything without deleting the saved allowlist.
+    await setFeatureFlagState(db, 'alpha', 'off', 'admin-1', FLAGS)
+    expect(await isFeatureEnabled(db, 'alpha', 'user-1', false)).toBe(false)
+    expect(await isFeatureEnabled(db, 'alpha', 'admin-1', true)).toBe(false)
+
+    // Under `on`, an explicit `enabled: false` blocks just that user.
     await setFeatureFlagState(db, 'alpha', 'on', 'admin-1', FLAGS)
+    await setFeatureFlagUserOverride(db, 'alpha', 'maria@example.com', false, 'admin-1', FLAGS)
+    expect(await isFeatureEnabled(db, 'alpha', 'user-1', false)).toBe(false)
+    expect(await isFeatureEnabled(db, 'alpha', 'admin-1', true)).toBe(true)
+
+    // Removing the override returns the user to the default audience rule.
+    const cleared = await removeFeatureFlagUserOverride(db, 'alpha', 'user-1', FLAGS)
+    expect(cleared.users).toEqual([])
+    expect(await isFeatureEnabled(db, 'alpha', 'user-1', false)).toBe(true)
+  })
+
+  it('refuses overrides for non-existent user emails', async () => {
+    await expect(
+      setFeatureFlagUserOverride(db, 'alpha', 'missing@example.com', true, 'admin-1', FLAGS),
+    ).rejects.toBeInstanceOf(FeatureFlagUserNotFoundError)
+  })
+
+  it('keeps the flag when its author is deleted and cascades user overrides', async () => {
+    await setFeatureFlagState(db, 'alpha', 'on', 'admin-1', FLAGS)
+    await setFeatureFlagUserOverride(db, 'alpha', 'maria@example.com', true, 'admin-1', FLAGS)
     await db.delete(user)
     const [flag] = await listFeatureFlags(db, FLAGS)
-    expect(flag).toMatchObject({ state: 'on', updatedByName: null })
+    expect(flag).toMatchObject({ state: 'on', updatedByName: null, users: [] })
   })
 
   it('rejects invalid states at the database', async () => {
@@ -95,10 +161,14 @@ describe('platform admins', () => {
     expect(isPlatformAdmin(null)).toBe(false)
   })
 
-  it('turns flags on by audience', () => {
+  it('turns flags on by audience and per-user overrides', () => {
     expect(isFlagOn('off', true)).toBe(false)
+    expect(isFlagOn('off', false, true)).toBe(false)
     expect(isFlagOn('admins', true)).toBe(true)
     expect(isFlagOn('admins', false)).toBe(false)
+    expect(isFlagOn('admins', false, true)).toBe(true)
+    expect(isFlagOn('admins', true, false)).toBe(false)
     expect(isFlagOn('on', false)).toBe(true)
+    expect(isFlagOn('on', false, false)).toBe(false)
   })
 })

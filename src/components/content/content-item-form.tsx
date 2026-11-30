@@ -93,6 +93,39 @@ export type NewItemDefaults = {
   scheduledAt?: Date
 }
 
+/**
+ * The item changed elsewhere while the form was open. Without unsaved edits
+ * the form simply reloads; with them, saving would overwrite that change, so
+ * the person chooses.
+ */
+function ChangedOutside({
+  changed,
+  dirty,
+  onReload,
+}: {
+  changed: boolean
+  dirty: boolean
+  onReload: () => void
+}) {
+  useEffect(() => {
+    if (changed && !dirty) onReload()
+  }, [changed, dirty, onReload])
+  if (!changed || !dirty) return null
+  return (
+    <Alert role="status">
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+        <span>
+          Este item foi alterado em outro lugar, como pelo assistente. Salvar agora sobrescreve essa
+          mudança.
+        </span>
+        <Button type="button" size="sm" variant="outline" onClick={onReload}>
+          Descartar as minhas e recarregar
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function toFormValues(
   item: ContentItem | undefined,
   defaults: NewItemDefaults,
@@ -195,6 +228,16 @@ type ContentItemFormProps = {
     channel: Channel
     onPublished: (updated: ContentItem) => void
   }) => ReactNode
+  /**
+   * The item changed after the form loaded it, elsewhere (the assistant,
+   * another tab). A clean form reloads at once (`onReload`); a form with
+   * unsaved edits says so and offers to.
+   */
+  changedOutside?: boolean
+  /** Starts the form again from the current item. */
+  onReload?: () => void
+  /** The item as this form saved it (the new baseline for `changedOutside`). */
+  onSaved?: (item: ContentItem) => void
 }
 
 /**
@@ -219,6 +262,9 @@ export function ContentItemForm({
   designs,
   media,
   renderPublish,
+  changedOutside = false,
+  onReload,
+  onSaved,
 }: ContentItemFormProps) {
   const navigate = useNavigate()
   const createItem = useCreateContentItem()
@@ -271,7 +317,8 @@ export function ContentItemForm({
       setFieldErrors({})
       try {
         if (item) {
-          await updateItem.mutateAsync({ id: item.id, ...result.data })
+          const saved = await updateItem.mutateAsync({ id: item.id, ...result.data })
+          onSaved?.(saved)
           // The saved values are the new baseline: nothing is unsaved now.
           form.reset(value)
           toast.success('Alterações salvas.')
@@ -414,6 +461,14 @@ export function ContentItemForm({
           </Alert>
         ) : null}
 
+        {item && onReload ? (
+          <form.Subscribe selector={(state) => state.isDirty}>
+            {(isDirty) => (
+              <ChangedOutside changed={changedOutside} dirty={isDirty} onReload={onReload} />
+            )}
+          </form.Subscribe>
+        ) : null}
+
         <form.Subscribe selector={(state) => state.values.channel}>
           {(channel) => (
             <form.Field name="body">
@@ -525,6 +580,7 @@ export function ContentItemForm({
                 isDirty,
                 channel,
                 onPublished: (updated) => {
+                  onSaved?.(updated)
                   const nextValues: FormValues = {
                     ...form.state.values,
                     status: updated.status,

@@ -146,15 +146,17 @@ export function AlphaLoop({
   height: number
   className?: string
 }) {
+  const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [drawing, setDrawing] = useState(false)
 
   useEffect(() => {
+    const container = containerRef.current
     const video = videoRef.current
     const canvas = canvasRef.current
-    if (!video || !canvas) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!container || !video || !canvas) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
     const output = canvas.getContext('2d')
     const scratch = document.createElement('canvas')
     scratch.width = width
@@ -164,12 +166,28 @@ export function AlphaLoop({
 
     const frame = output.createImageData(width, height)
     const alphaOffset = width * height * 4
-    let stopped = false
+    let disposed = false
+    let active = false
+    let visible = false
     let pending = 0
     let shown = false
 
+    const cancel = () => {
+      if ('cancelVideoFrameCallback' in video) video.cancelVideoFrameCallback(pending)
+      cancelAnimationFrame(pending)
+      pending = 0
+    }
+
+    const schedule = () => {
+      if (disposed || !active) return
+      pending =
+        'requestVideoFrameCallback' in video
+          ? video.requestVideoFrameCallback(draw)
+          : requestAnimationFrame(draw)
+    }
+
     const draw = () => {
-      if (stopped) return
+      if (disposed || !active) return
       if (video.readyState >= 2) {
         source.drawImage(video, 0, 0, width, height * 2)
         const pixels = source.getImageData(0, 0, width, height * 2).data
@@ -189,28 +207,50 @@ export function AlphaLoop({
       }
       schedule()
     }
-    const schedule = () => {
-      pending =
-        'requestVideoFrameCallback' in video
-          ? video.requestVideoFrameCallback(draw)
-          : requestAnimationFrame(draw)
+
+    const sync = () => {
+      const shouldRun = visible && !document.hidden && !reduce.matches
+      if (shouldRun === active) return
+      active = shouldRun
+      if (active) {
+        // Rejected when the browser blocks autoplay: the still stays.
+        video
+          .play()
+          .then(schedule)
+          .catch(() => {
+            active = false
+          })
+      } else {
+        cancel()
+        video.pause()
+      }
     }
 
-    // Rejected when the browser blocks autoplay: the still stays.
-    video
-      .play()
-      .then(schedule)
-      .catch(() => {})
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.some((entry) => entry.isIntersecting)
+      sync()
+    })
+    observer.observe(container)
+    document.addEventListener('visibilitychange', sync)
+    reduce.addEventListener('change', sync)
     return () => {
-      stopped = true
-      if ('cancelVideoFrameCallback' in video) video.cancelVideoFrameCallback(pending)
-      cancelAnimationFrame(pending)
+      disposed = true
+      active = false
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', sync)
+      reduce.removeEventListener('change', sync)
+      cancel()
       video.pause()
     }
-  }, [width, height])
+  }, [src, width, height])
 
   return (
-    <div aria-hidden="true" className={cn('relative', className)} style={{ aspectRatio: `${width} / ${height}` }}>
+    <div
+      ref={containerRef}
+      aria-hidden="true"
+      className={cn('relative', className)}
+      style={{ aspectRatio: `${width} / ${height}` }}
+    >
       <img
         src={still}
         alt=""
@@ -227,7 +267,7 @@ export function AlphaLoop({
         muted
         loop
         playsInline
-        preload="auto"
+        preload="none"
         disablePictureInPicture
         className="pointer-events-none absolute size-px opacity-0"
       />

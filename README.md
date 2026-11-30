@@ -58,6 +58,7 @@ All live in `.env` locally (git-ignored; `.env.example` documents them).
 | `BETTER_AUTH_URL` | Public base URL of the app |
 | `UNSPLASH_ACCESS_KEY` | Optional. Unsplash access key for the MCP stock photo tools |
 | `FAL_KEY` | Optional. fal API key for the MCP `generate_image` tool |
+| `ANTHROPIC_API_KEY` | Optional. Claude API key for the in-app assistant (flag `assistant`); without it the assistant says it is not configured |
 | `STUDIO_ENGINE_URL` | Optional. URL of a design engine run natively (development); wins over the container |
 
 ## Connecting an AI agent (MCP)
@@ -88,6 +89,7 @@ on the account set as `account_id` in `wrangler.jsonc`.
 effect in a few seconds, no deploy needed).
 The image tools' keys are optional secrets too:
 `pnpm exec wrangler secret put UNSPLASH_ACCESS_KEY` and `... FAL_KEY`.
+The in-app assistant needs `pnpm exec wrangler secret put ANTHROPIC_API_KEY`.
 
 Deploys run on Cloudflare **Workers Builds**, connected to `main` of the
 GitHub repository: every push to `main` builds and deploys. Settings (Workers

@@ -4,8 +4,6 @@
 @import "@fontsource-variable/figtree";
 @import "@fontsource-variable/figtree/wght-italic.css";
 @import "@fontsource-variable/fraunces/full.css";
-@import "@fontsource-variable/fraunces/full-italic.css";
-@import "./clay.css";
 
 /*
  * Zora's design system, after Affinity. Two themes on the same brand:
@@ -358,14 +356,17 @@
  * the clay and lets it spring back, once per hover. Off under reduced motion.
  */
 @layer components {
-    .zora-mark {
+    .zora-mark,
+    .zora-cat-squish {
         transform-origin: 50% 100%;
     }
-    .zora-logo:hover .zora-mark {
+    .zora-logo:hover .zora-mark,
+    .zora-cat-launcher:hover .zora-cat-squish {
         animation: zora-clay-squish 700ms cubic-bezier(0.3, 0.7, 0.4, 1);
     }
     @media (prefers-reduced-motion: reduce) {
-        .zora-logo:hover .zora-mark {
+        .zora-logo:hover .zora-mark,
+        .zora-cat-launcher:hover .zora-cat-squish {
             animation: none;
         }
     }
@@ -468,4 +469,16 @@ html.dark[data-ui='fun'] {
     --sidebar-accent: #34312d;
     --sidebar-border: rgb(239 233 222 / 0.07);
     --clay-table: #1b1a19;
+}
+
+/*
+ * High-contrast grab/grabbing cursors for draggable floating windows: on
+ * Windows, the native white hand cursor disappears over light card headers.
+ * A white fill with a dark ink outline stays legible on both light and dark.
+ */
+.zora-drag-handle {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='%23ffffff' stroke='%230e1318' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2'/%3E%3Cpath d='M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2'/%3E%3Cpath d='M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8'/%3E%3Cpath d='M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'/%3E%3C/svg%3E") 12 12, grab;
+}
+.zora-drag-handle:active {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='%23ffffff' stroke='%230e1318' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 11.5V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4'/%3E%3Cpath d='M14 10V8a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2'/%3E%3Cpath d='M10 9.9V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v5'/%3E%3Cpath d='M6 14a2 2 0 0 0-2-2a2 2 0 0 0-2 2'/%3E%3Cpath d='M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0'/%3E%3C/svg%3E") 12 12, grabbing;
 }

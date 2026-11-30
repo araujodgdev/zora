@@ -7,6 +7,7 @@ import {
   Scripts,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
 } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { useEffect } from 'react'
@@ -21,6 +22,7 @@ import { sessionStateQueryOptions } from '@/lib/session.queries'
 import { readTheme, useTheme } from '@/lib/theme'
 import { UiModeProvider, readUiMode, useUiMode } from '@/lib/ui-mode'
 import appCss from '@/styles/app.css?url'
+import clayCss from '@/styles/clay.css?url'
 
 export type RouterContext = {
   queryClient: QueryClient
@@ -127,17 +129,20 @@ function RootHtml({ children }: { children: ReactNode }) {
   const initialTheme = Route.useRouteContext({ select: (context) => context.theme })
   const theme = useTheme(initialTheme)
   const uiMode = useUiMode()
+  const isClayShowcase = useRouterState({ select: (state) => state.location.pathname === '/ui' })
+  const needsClay = uiMode === 'fun' || isClayShowcase
   useEffect(registerServiceWorker, [])
   return (
     <html lang="pt-BR" className={theme === 'dark' ? 'dark' : undefined} data-ui={uiMode}>
       <head>
         <HeadContent />
+        {needsClay ? <link rel="stylesheet" href={clayCss} /> : null}
         {/* The browser and installed-app chrome follow the theme's canvas. */}
         <meta name="theme-color" content={THEME_COLORS[uiMode][theme]} />
       </head>
       <body>
         <TooltipProvider>{children}</TooltipProvider>
-        <ClayFilters />
+        {needsClay ? <ClayFilters /> : null}
         {/* The one toast container: call `toast()` from `sonner` anywhere. */}
         <Toaster theme={theme} />
         <Scripts />

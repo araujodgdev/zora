@@ -45,12 +45,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "STUDIO_ENGINE", "class_name": "StudioEngine" },
-      { "name": "LIGHTCRAFT_ENGINE", "class_name": "LightcraftEngine" }
+      { "name": "LIGHTCRAFT_ENGINE", "class_name": "LightcraftEngine" },
+      // The in-app assistant (Cloudflare Agents chat agent; see `@/lib/assistant`).
+      { "name": "ZORA_ASSISTANT", "class_name": "ZoraAssistant" }
     ]
   },
   "exports": {
     "StudioEngine": { "type": "durable-object", "storage": "sqlite" },
-    "LightcraftEngine": { "type": "durable-object", "storage": "sqlite" }
+    "LightcraftEngine": { "type": "durable-object", "storage": "sqlite" },
+    "ZoraAssistant": { "type": "durable-object", "storage": "sqlite" }
   },
   // Studio engine for the MCP design tools.
   "containers": [
@@ -80,6 +83,6 @@
   }
   // Set as Worker secrets (`wrangler secret put <NAME>`), never committed:
   //   BETTER_AUTH_SECRET, BETTER_AUTH_URL,
-  //   UNSPLASH_ACCESS_KEY, FAL_KEY, TREG_TOKEN, OPS_ALERT_EMAIL
+  //   UNSPLASH_ACCESS_KEY, FAL_KEY, TREG_TOKEN, OPS_ALERT_EMAIL, ANTHROPIC_API_KEY
   // (the non-secret ones stay as secrets too so `wrangler deploy` never resets them).
 }

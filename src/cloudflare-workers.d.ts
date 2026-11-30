@@ -14,6 +14,8 @@ declare module 'cloudflare:workers' {
     STUDIO_ENGINE?: DurableObjectNamespace
     /** The photo engine's Durable Object (`LightcraftEngine`); absent in tests. */
     LIGHTCRAFT_ENGINE?: DurableObjectNamespace
+    /** The in-app assistant's Durable Object (`ZoraAssistant`), as `getAgentByName` takes it. */
+    ZORA_ASSISTANT: Parameters<typeof import('agents').getAgentByName>[0]
   }
 
   /** The parts of a Durable Object namespace this app uses. */

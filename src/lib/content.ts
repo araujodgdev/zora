@@ -69,6 +69,17 @@ export const STATUS_LABELS: Record<ContentStatus, string> = {
   published: 'Publicado',
 }
 
+/** Whether an untyped value (e.g. from an agent's tool call) is one of the lists above. */
+export function isChannel(value: unknown): value is Channel {
+  return (CHANNELS as ReadonlyArray<unknown>).includes(value)
+}
+export function isContentFormat(value: unknown): value is ContentFormat {
+  return (FORMATS as ReadonlyArray<unknown>).includes(value)
+}
+export function isContentStatus(value: unknown): value is ContentStatus {
+  return (STATUSES as ReadonlyArray<unknown>).includes(value)
+}
+
 // ---------------------------------------------------------------------------
 // Domain types
 // ---------------------------------------------------------------------------

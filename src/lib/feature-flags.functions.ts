@@ -5,10 +5,13 @@ import { authMiddleware } from './auth-middleware'
 import { FEATURE_FLAG_STATES } from './feature-flags'
 import type { AdminFeatureFlag } from './feature-flags'
 import {
+  FeatureFlagUserNotFoundError,
   UnknownFeatureFlagError,
   listFeatureFlags,
+  removeFeatureFlagUserOverride,
   resolveFeatureFlags,
   setFeatureFlagState,
+  setFeatureFlagUserOverride,
 } from './feature-flags.server'
 import { NotPlatformAdminError, isPlatformAdmin } from './platform-admin.server'
 import { getRequestServices } from './services.server'
@@ -35,7 +38,7 @@ const platformAdminMiddleware = createMiddleware({ type: 'function' }).server(
   },
 )
 
-/** Every declared flag with its state, for the admin panel. */
+/** Every declared flag with its state and per-user overrides, for the admin panel. */
 export const listAdminFeatureFlags = createServerFn({ method: 'GET' })
   .middleware([platformAdminMiddleware])
   .handler(({ context }): Promise<Array<AdminFeatureFlag>> => listFeatureFlags(context.db))
@@ -52,10 +55,51 @@ export const updateFeatureFlag = createServerFn({ method: 'POST' })
     }
   })
 
+export const setFeatureFlagUser = createServerFn({ method: 'POST' })
+  .middleware([platformAdminMiddleware])
+  .validator(
+    z.object({
+      key: z.string().min(1).max(100),
+      email: z.string().trim().email('Informe um e-mail válido.'),
+      enabled: z.boolean(),
+    }),
+  )
+  .handler(async ({ context, data }): Promise<AdminFeatureFlag> => {
+    try {
+      return await setFeatureFlagUserOverride(
+        context.db,
+        data.key,
+        data.email,
+        data.enabled,
+        context.user.id,
+      )
+    } catch (error) {
+      if (
+        error instanceof UnknownFeatureFlagError ||
+        error instanceof FeatureFlagUserNotFoundError
+      ) {
+        setResponseStatus(422)
+      }
+      throw error
+    }
+  })
+
+export const removeFeatureFlagUser = createServerFn({ method: 'POST' })
+  .middleware([platformAdminMiddleware])
+  .validator(z.object({ key: z.string().min(1).max(100), userId: z.string().min(1).max(100) }))
+  .handler(async ({ context, data }): Promise<AdminFeatureFlag> => {
+    try {
+      return await removeFeatureFlagUserOverride(context.db, data.key, data.userId)
+    } catch (error) {
+      if (error instanceof UnknownFeatureFlagError) setResponseStatus(422)
+      throw error
+    }
+  })
+
 /** Which flags are on for the signed-in user (`{ [key]: boolean }`). */
 export const getMyFeatureFlags = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
   .handler(
     ({ context }): Promise<Record<string, boolean>> =>
-      resolveFeatureFlags(context.db, isPlatformAdmin(context.user)),
+      resolveFeatureFlags(context.db, context.user.id, isPlatformAdmin(context.user)),
   )

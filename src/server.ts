@@ -1,9 +1,12 @@
 // Worker entry (wrangler.jsonc `main`): Start's fetch handler, the scheduled
-// Cron Trigger for automated social publishing, and exported Durable Objects.
+// Cron Trigger for automated social publishing, exported Durable Objects, and
+// the in-app assistant's WebSocket (`/assistant/chat`, see `@/lib/assistant`).
 // See Cloudflare's TanStack Start guide ("Custom entrypoints").
 import handler from '@tanstack/react-start/server-entry'
 import { env as bindings } from 'cloudflare:workers'
 import { createDb } from './db/client.server'
+import { isAssistantPath } from './lib/assistant.server'
+import { routeAssistantRequest } from './lib/assistant-agent.server'
 import {
   cronErrorAlertEmail,
   parseAlertRecipients,
@@ -19,6 +22,7 @@ import { createTregClient } from './lib/treg.server'
 
 export { StudioEngine } from './lib/studio-engine-container.server'
 export { LightcraftEngine } from './lib/lightcraft-engine-container.server'
+export { ZoraAssistant } from './lib/assistant-agent.server'
 
 type ScheduledController = {
   readonly cron: string
@@ -38,6 +42,8 @@ type CronEnv = {
 
 export default {
   fetch(request: Request, opts?: unknown) {
+    // The in-app assistant's WebSocket goes to its Durable Object, not to Start.
+    if (isAssistantPath(new URL(request.url).pathname)) return routeAssistantRequest(request)
     return (handler.fetch as (req: Request, o?: unknown) => Promise<Response>)(request, opts)
   },
   scheduled(controller: ScheduledController, workerEnv: CronEnv | undefined, ctx: ExecutionContext) {

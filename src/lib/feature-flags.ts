@@ -6,9 +6,12 @@
  * stored in D1 (`feature_flag`), changed from the platform admin panel
  * (`/admin`). A flag without a stored row is `off`.
  *
- * - `off`: nobody sees the feature.
- * - `admins`: only platform admins see it (to try it in production).
- * - `on`: everyone sees it.
+ * - `off`: nobody sees the feature (global kill switch; overrides stay saved
+ *   but inactive).
+ * - `admins`: platform admins see it, plus users explicitly granted an
+ *   `enabled: true` override in `feature_flag_user`.
+ * - `on`: everyone sees it, except users explicitly blocked with an
+ *   `enabled: false` override in `feature_flag_user`.
  *
  * To add a flag, add an entry to `FEATURE_FLAGS`; read it in the UI with
  * `useFeatureFlag(key)` (`@/lib/feature-flags.queries`) and on the server
@@ -34,9 +37,25 @@ export type FeatureFlagDefinition = {
 }
 
 /** Every flag the app knows. Keys never change once shipped. */
-export const FEATURE_FLAGS = [] as const satisfies ReadonlyArray<FeatureFlagDefinition>
+export const FEATURE_FLAGS = [
+  {
+    key: 'assistant',
+    label: 'Assistente',
+    description:
+      'Painel de conversa que escreve, planeja e organiza conteúdos do workspace (Claude).',
+  },
+] as const satisfies ReadonlyArray<FeatureFlagDefinition>
 
 export type FeatureFlagKey = (typeof FEATURE_FLAGS)[number]['key']
+
+/** A per-user access override for a flag, as the admin panel shows it. */
+export type FeatureFlagUserOverride = {
+  userId: string
+  name: string
+  email: string
+  enabled: boolean
+  updatedAt: Date
+}
 
 /** A flag as the admin panel shows it. */
 export type AdminFeatureFlag = FeatureFlagDefinition & {
@@ -45,9 +64,21 @@ export type AdminFeatureFlag = FeatureFlagDefinition & {
   updatedAt: Date | null
   /** Who changed it last (`null` when never set or the user was deleted). */
   updatedByName: string | null
+  /** Explicit per-user overrides (allow or block), ordered by email. */
+  users: Array<FeatureFlagUserOverride>
 }
 
-/** Whether a flag in `state` is on for a user. */
-export function isFlagOn(state: FeatureFlagState, isPlatformAdmin: boolean): boolean {
+/**
+ * Whether a flag in `state` is on for a user.
+ * `off` always wins (global kill switch); otherwise an explicit per-user
+ * override takes precedence over the default audience rule.
+ */
+export function isFlagOn(
+  state: FeatureFlagState,
+  isPlatformAdmin: boolean,
+  userOverride?: boolean | null,
+): boolean {
+  if (state === 'off') return false
+  if (typeof userOverride === 'boolean') return userOverride
   return state === 'on' || (state === 'admins' && isPlatformAdmin)
 }

@@ -11,7 +11,17 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
 
   // Fun mode: the clay field with a textarea in its groove.
   if (uiMode === "fun" && !isInlineEdit(className)) {
-    return <ClayTextarea data-slot="textarea" className={className} {...props} size="sm" color="stone" />
+    // rows={1}: a single line that grows (the assistant's composer).
+    return (
+      <ClayTextarea
+        data-slot="textarea"
+        className={className}
+        {...props}
+        compact={props.rows === 1}
+        size="sm"
+        color="stone"
+      />
+    )
   }
 
   return (

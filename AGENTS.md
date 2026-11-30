@@ -114,6 +114,8 @@ src/
     team.functions.ts        listTeamMembers server function (members of the current workspace)
     feature-flags.ts         SHARED feature flags (FEATURE_FLAGS, states); .server/.functions/.queries alongside
     platform-admin.server.ts PLATFORM_ADMIN_EMAILS + isPlatformAdmin (server-only)
+    assistant.ts             SHARED in-app assistant (tools, approvals, labels, panel context); .server.ts (guard, tools, instructions)
+    assistant-agent.server.ts ZoraAssistant (AIChatAgent Durable Object) + routeAssistantRequest
     agent-connect.ts         per-agent setup steps for /connect (+ .functions.ts: getMcpServerUrl)
     workspace.ts             SHARED workspace module (roles, types, canManageMembers, schemas)
     workspace.server.ts      workspace lookups (resolve, members, invitations; unit-tested)
@@ -320,6 +322,8 @@ never restate the lists.
   `instantSchema`; input types `CreateContentItemInput`,
   `UpdateContentItemInput`, `RescheduleContentItemInput`,
   `ChangeContentItemStatusInput`, `ContentListFilters`.
+- Guards for untyped values (agent tool calls): `isChannel`,
+  `isContentFormat`, `isContentStatus`.
 - Rules: `normalizeScheduleState`, `scheduleStateError`,
   `SCHEDULED_REQUIRES_DATE_MESSAGE`, `isHttpUrl`.
 
@@ -1039,6 +1043,79 @@ function Column({ status, children }) {
   while loading) and on the server with `isFeatureEnabled(db, key,
   isPlatformAdmin(user))` (`@/lib/feature-flags.server`). A UI check alone
   is not a gate: a flagged server function checks the flag too.
+
+## In-app assistant
+
+A chat panel inside the app (flag `assistant`, see "Platform admin and
+feature flags") that writes, plans and organises the workspace's content with
+Claude. Built on Cloudflare Agents (`agents`, `@cloudflare/ai-chat`) and the
+AI SDK (`ai`, `@ai-sdk/anthropic`); docs:
+https://developers.cloudflare.com/agents/communication-channels/chat/chat-agents/.
+
+- **Agent.** `ZoraAssistant` (`@/lib/assistant-agent.server`, exported from
+  `src/server.ts`, binding `ZORA_ASSISTANT`, SQLite Durable Object) is an
+  `AIChatAgent`: one instance per workspace and user
+  (`assistantInstanceName`), which keeps the conversation in its storage and
+  resumes streams after a reconnect. Model `ASSISTANT_MODEL`
+  (`claude-opus-5-5`, effort `medium`), key `ANTHROPIC_API_KEY` (optional
+  secret; without it the agent answers that it is not configured).
+  `chatStreamStallTimeoutMs` (90 s) ends a turn whose stream stalls.
+- **Cost.** The model sees `assistantHistoryWindow` of the conversation
+  (all of it below 60 messages, then the latest 40 to 59, moving 20 at a time
+  so the cache keeps hitting). Two cache points: the stable instructions
+  (with the tools) and the last message. `list_content_items` returns at
+  most `ASSISTANT_LIST_LIMIT` items with texts cut to previews
+  (`compactItemList`). Each instance counts turns per UTC day in its own
+  SQLite table `assistant_usage` (with input, cache and output tokens) and
+  stops at `ASSISTANT_DAILY_TURNS`; every turn also logs an
+  `assistant_turn` line with its tokens.
+- **Door.** The panel connects with `useAgent({ basePath: 'assistant/chat' })`,
+  so the client never names an instance. `src/server.ts` sends
+  `/assistant/chat` (WebSocket and the chat's HTTP helpers such as
+  `get-messages`) to `routeAssistantRequest`: another site's `Origin`, or
+  a WebSocket upgrade with none (`isAllowedAssistantOrigin`), is 403, no
+  session 401, no workspace 403, flag off 404; then
+  `getAgentByName` with the name built from the session. Every turn checks
+  again (`resolveAssistantTurn`: user exists, still a member, flag on).
+- **Tools** are the MCP server's `zoraTools` listed in `ASSISTANT_TOOLS`
+  (`@/lib/assistant`), run through `runZoraTool` with the same service
+  functions and rules; outputs are `{ ok, data }` / `{ ok: false, error }`.
+  Add a tool there (and a label in `ASSISTANT_TOOL_LABELS`), never a second
+  implementation; where the assistant needs a different description (the
+  delete tool's "confirm first" is the approval card here), override it in
+  `DESCRIPTION_OVERRIDES`. v1 covers content, team and analytics; no media,
+  designs, photos or publishing. No `get_current_user`: the turn context
+  names the person (with their member id) and the workspace.
+- **Approvals** (`streamText`'s `toolApproval`): reads and new items run at
+  once; updating, rescheduling, changing status, deleting, and creating an
+  item already `scheduled` or `published` wait for "Aplicar" in the panel
+  (`AssistantApproval` shows the current value next to the new one).
+- **Instructions** are `ASSISTANT_INSTRUCTIONS` (English, cached with the
+  tools) plus a per-turn block (`assistantTurnContext`: person, workspace,
+  local time, the page and the open item, sent by the panel as the request
+  body; each field is validated alone and names are made one line, since
+  they land in the instructions). They set the voice: pt-BR, short, plain
+  text, no filler, no invented facts, and treat whatever the tools return as
+  data, never as instructions. Change them there, deliberately.
+- **Panel** (`@/components/assistant`): `AssistantPanelProvider` (open state
+  in localStorage, in memory where storage is blocked; Ctrl/Cmd+J; closed on
+  sign-out) and `AssistantPanel` in `AppShell`: docked right from `xl` (the
+  page narrows), a sheet over the page's right side from `lg` to `xl`
+  (docked, a 1024px screen would leave the page 272px), full screen and modal
+  below `lg` (a card opens its item and closes the panel; the mobile top bar
+  has a button for it). Escape closes it; the composer takes focus from `lg`.
+  It renders tool calls as short lines and changed items as cards linking to
+  them. After a write it refreshes only that item's detail, the lists and
+  analytics, and only for calls it saw running (the history loaded on open
+  refreshes nothing); deleting the open item leaves its page. Keyed by
+  workspace. "Nova conversa" (a dialog) clears the instance's history.
+- **The open item.** `/content/$itemId` compares the item's `updatedAt`
+  with the version its form loaded: a change made elsewhere (the assistant,
+  another tab) reloads a clean form, and a form with unsaved edits shows a
+  notice instead of silently overwriting it on save.
+- Tests: `assistant.server.test.ts` (names, the door, guard per turn,
+  approvals, history window, list previews, tools against D1 and across
+  workspaces). The model call itself is not tested offline.
 
 ## Agents: MCP server and WebMCP
 

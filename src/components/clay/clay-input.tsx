@@ -56,6 +56,8 @@ export type ClayTextareaProps = React.ComponentProps<'textarea'> & {
   /** The colour of the slab. Cream by default; the rim turns lime on focus. */
   color?: ClayColor
   size?: ClayInputSize
+  /** One line that grows with its text (a chat composer): no handle, capped height. */
+  compact?: boolean
 }
 
 /**
@@ -63,12 +65,19 @@ export type ClayTextareaProps = React.ComponentProps<'textarea'> & {
  * a `<textarea>` in the groove. `className` sizes the slab (`min-h-40`); the
  * textarea fills it. Every other prop goes to the `<textarea>`.
  */
-export function ClayTextarea({ color = 'cream', size = 'md', className, ...props }: ClayTextareaProps) {
+export function ClayTextarea({
+  color = 'cream',
+  size = 'md',
+  compact = false,
+  className,
+  ...props
+}: ClayTextareaProps) {
   const seed = useClaySeed()
   return (
     <div
       data-slot="clay-textarea"
       data-size={size}
+      data-compact={compact || undefined}
       className={cn('clay-field', `clay-${color}`, className)}
       style={seed}
     >

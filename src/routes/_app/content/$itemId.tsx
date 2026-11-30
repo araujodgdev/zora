@@ -1,5 +1,6 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { useCallback, useState } from 'react'
 import { PageHeader } from '@/components/app-shell'
 import { ItemAnalyticsCard } from '@/components/analytics/item-analytics-card'
 import { ContentAssets } from '@/components/content/content-assets'
@@ -57,11 +58,35 @@ function EditContentItemPage() {
   const search = Route.useSearch()
   const { data: item } = useSuspenseQuery(contentItemQueryOptions(itemId))
   const { data: members } = useSuspenseQuery(teamMembersQueryOptions())
+
+  // The form starts from the item as loaded: a refetch must not wipe edits in
+  // progress. `loaded` is the version it holds; a newer one came from
+  // elsewhere (the assistant, another tab), and `generation` restarts the form.
+  const [loaded, setLoaded] = useState({ id: item.id, at: item.updatedAt.getTime(), generation: 0 })
+  const current =
+    loaded.id === item.id ? loaded : { id: item.id, at: item.updatedAt.getTime(), generation: 0 }
+  const latest = item.updatedAt.getTime()
+  const onReload = useCallback(
+    () => setLoaded({ id: item.id, at: latest, generation: current.generation + 1 }),
+    [item.id, latest, current.generation],
+  )
+  const onSaved = useCallback(
+    (saved: { id: string; updatedAt: Date }) =>
+      setLoaded((previous) => ({
+        id: saved.id,
+        at: Math.max(previous.id === saved.id ? previous.at : 0, saved.updatedAt.getTime()),
+        generation: previous.id === saved.id ? previous.generation : 0,
+      })),
+    [],
+  )
+
   return (
-    // The form starts from the item as loaded; a refetch must not wipe edits in progress.
     <ContentItemForm
-      key={item.id}
+      key={`${item.id}:${current.generation}`}
       item={item}
+      changedOutside={latest > current.at}
+      onReload={onReload}
+      onSaved={onSaved}
       members={members}
       from={search.from}
       designs={

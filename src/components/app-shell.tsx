@@ -53,6 +53,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AssistantPanelProvider, setAssistantPanelOpen } from '@/components/assistant/assistant-context'
+import { AssistantPanel } from '@/components/assistant/assistant-panel'
 import { WebMcpTools } from '@/components/webmcp-tools'
 import { ZoraLogo, ZoraWordmark } from '@/components/brand'
 import { authClient } from '@/lib/auth-client'
@@ -116,6 +118,9 @@ export function AppShell() {
           <Outlet />
         </div>
       </SidebarInset>
+      <AssistantPanelProvider>
+        <AssistantPanel />
+      </AssistantPanelProvider>
     </SidebarProvider>
   )
 }
@@ -180,6 +185,8 @@ function AppSidebar() {
 
   async function signOut() {
     setSigningOut(true)
+    // The next person on this browser starts with the panel closed.
+    setAssistantPanelOpen(false)
     try {
       await authClient.signOut()
       // Drop the previous user's cached data before anything else renders.
