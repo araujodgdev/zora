@@ -20,6 +20,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as UiRouteImport } from './routes/ui'
 import { Route as DotwellKnownSplatRouteImport } from './routes/[.]well-known/$'
+import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppAnalyticsRouteImport } from './routes/_app/analytics'
 import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
 import { Route as AppConnectionsRouteImport } from './routes/_app/connections'
@@ -102,6 +103,11 @@ const DotwellKnownSplatRoute = DotwellKnownSplatRouteImport.update({
   id: '/.well-known/$',
   path: '/.well-known/$',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
   id: '/analytics',
@@ -266,6 +272,7 @@ export interface FileRoutesByFullPath {
   '/sign-up': typeof SignUpRoute
   '/ui': typeof UiRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
+  '/admin': typeof AppAdminRoute
   '/analytics': typeof AppAnalyticsRoute
   '/calendar': typeof AppCalendarRoute
   '/connections': typeof AppConnectionsRoute
@@ -306,6 +313,7 @@ export interface FileRoutesByTo {
   '/sign-up': typeof SignUpRoute
   '/ui': typeof UiRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
+  '/admin': typeof AppAdminRoute
   '/analytics': typeof AppAnalyticsRoute
   '/calendar': typeof AppCalendarRoute
   '/connections': typeof AppConnectionsRoute
@@ -348,6 +356,7 @@ export interface FileRoutesById {
   '/sign-up': typeof SignUpRoute
   '/ui': typeof UiRoute
   '/.well-known/$': typeof DotwellKnownSplatRoute
+  '/_app/admin': typeof AppAdminRoute
   '/_app/analytics': typeof AppAnalyticsRoute
   '/_app/calendar': typeof AppCalendarRoute
   '/_app/connections': typeof AppConnectionsRoute
@@ -390,6 +399,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/ui'
     | '/.well-known/$'
+    | '/admin'
     | '/analytics'
     | '/calendar'
     | '/connections'
@@ -430,6 +440,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/ui'
     | '/.well-known/$'
+    | '/admin'
     | '/analytics'
     | '/calendar'
     | '/connections'
@@ -471,6 +482,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/ui'
     | '/.well-known/$'
+    | '/_app/admin'
     | '/_app/analytics'
     | '/_app/calendar'
     | '/_app/connections'
@@ -611,6 +623,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/.well-known/$'
       preLoaderRoute: typeof DotwellKnownSplatRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/admin': {
+      id: '/_app/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/analytics': {
       id: '/_app/analytics'
@@ -812,6 +831,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppAdminRoute: typeof AppAdminRoute
   AppAnalyticsRoute: typeof AppAnalyticsRoute
   AppCalendarRoute: typeof AppCalendarRoute
   AppConnectionsRoute: typeof AppConnectionsRoute
@@ -825,6 +845,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAdminRoute: AppAdminRoute,
   AppAnalyticsRoute: AppAnalyticsRoute,
   AppCalendarRoute: AppCalendarRoute,
   AppConnectionsRoute: AppConnectionsRoute,

@@ -10,6 +10,7 @@ import {
   contentItem,
   contentPhotoEdit,
   contentPhotoEditVersion,
+  featureFlag,
   invitation,
   mcpWorkspaceState,
   member,
@@ -75,6 +76,7 @@ export async function seedWorkspace(
 /** Empties every application and auth table (children before parents). */
 export async function resetDatabase(db: Database): Promise<void> {
   for (const table of [
+    featureFlag,
     mcpWorkspaceState,
     socialMetricSnapshot,
     socialPublishJob,

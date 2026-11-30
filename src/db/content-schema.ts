@@ -10,6 +10,7 @@ import {
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { CHANNELS, FORMATS, STATUSES } from '../lib/content'
 import type { AssetAttribution } from '../lib/content-assets'
+import { FEATURE_FLAG_STATES } from '../lib/feature-flags'
 import { DESIGN_AUTHOR_KINDS } from '../lib/content-designs'
 import { PHOTO_EDIT_AUTHOR_KINDS } from '../lib/content-photo-edits'
 import {
@@ -460,4 +461,19 @@ export const mcpWorkspaceState = sqliteTable(
     updatedAt: instant('updated_at').notNull().default(now),
   },
   (table) => [index('mcp_workspace_state_org_idx').on(table.organizationId)],
+)
+
+/**
+ * Platform feature flags (`@/lib/feature-flags`): one row per flag that was
+ * ever switched in the admin panel. Flags without a row are `off`.
+ */
+export const featureFlag = sqliteTable(
+  'feature_flag',
+  {
+    key: text('key').primaryKey(),
+    state: text('state', { enum: FEATURE_FLAG_STATES }).notNull().default('off'),
+    updatedAt: instant('updated_at').notNull().default(now),
+    updatedById: text('updated_by_id').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (table) => [check('feature_flag_state_valid', oneOf(table.state, FEATURE_FLAG_STATES))],
 )

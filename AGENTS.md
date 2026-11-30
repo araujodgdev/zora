@@ -112,6 +112,8 @@ src/
     content.ts               SHARED content module (enums, labels, schemas, rules, types)
     content.functions.ts     content server functions (RPC contract)
     team.functions.ts        listTeamMembers server function (members of the current workspace)
+    feature-flags.ts         SHARED feature flags (FEATURE_FLAGS, states); .server/.functions/.queries alongside
+    platform-admin.server.ts PLATFORM_ADMIN_EMAILS + isPlatformAdmin (server-only)
     agent-connect.ts         per-agent setup steps for /connect (+ .functions.ts: getMcpServerUrl)
     workspace.ts             SHARED workspace module (roles, types, canManageMembers, schemas)
     workspace.server.ts      workspace lookups (resolve, members, invitations; unit-tested)
@@ -1019,6 +1021,24 @@ function Column({ status, children }) {
 - The migration `20261117134314_useful_frightful_four` (hand-edited) moved
   the existing data into the "Signum" workspace; its test is
   `src/db/workspace-migration.test.ts`.
+
+## Platform admin and feature flags
+
+- **Platform admins** run Zora itself (not workspace owners): the emails in
+  `PLATFORM_ADMIN_EMAILS` (`@/lib/platform-admin.server`, server-only so the
+  list never reaches the client). `getSessionState` returns
+  `isPlatformAdmin` for the sidebar's "Admin" link and the `/admin` guard
+  (others get the not-found page); the admin server functions check again
+  (401 / 403) through their own middleware, with no workspace needed.
+- **Feature flags** (`@/lib/feature-flags`): declared in code in
+  `FEATURE_FLAGS` (`key`, pt-BR `label` and `description`; keys never
+  change), state stored in the `feature_flag` table and switched on
+  `/admin`: `off` (default, also without a row), `admins` (only platform
+  admins see the feature, to try it in production) or `on`. Read a flag in
+  the UI with `useFeatureFlag(key)` (`@/lib/feature-flags.queries`; `false`
+  while loading) and on the server with `isFeatureEnabled(db, key,
+  isPlatformAdmin(user))` (`@/lib/feature-flags.server`). A UI check alone
+  is not a gate: a flagged server function checks the flag too.
 
 ## Agents: MCP server and WebMCP
 

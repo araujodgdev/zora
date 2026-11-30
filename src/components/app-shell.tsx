@@ -22,6 +22,7 @@ import {
   Plug,
   Plus,
   Share2,
+  ShieldCheck,
   Sparkles,
   SquareKanban,
   Sun,
@@ -167,7 +168,7 @@ function MobileTopBar() {
 }
 
 function AppSidebar() {
-  const { user } = appRoute.useRouteContext()
+  const { user, isPlatformAdmin } = appRoute.useRouteContext()
   const router = useRouter()
   const matchRoute = useMatchRoute()
   // On small screens the sidebar is a sheet: close it once a page is chosen.
@@ -254,6 +255,21 @@ function AppSidebar() {
                   <Download />
                   <span>Baixar Zora Desktop</span>
                 </a>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {isPlatformAdmin ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                isActive={Boolean(matchRoute({ to: '/admin' }))}
+                tooltip="Admin"
+                className="data-[active=true]:text-brand"
+              >
+                <Link to="/admin" onClick={() => setOpenMobile(false)}>
+                  <ShieldCheck />
+                  <span>Admin</span>
+                </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ) : null}
