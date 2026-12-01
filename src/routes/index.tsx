@@ -356,7 +356,12 @@ function LandingPage() {
 
         <div className="border-border/60 text-muted-foreground mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t px-6 py-5 text-xs sm:px-10">
           <span>© {new Date().getFullYear()} Zora · lume.software</span>
-          <span>Português (Brasil)</span>
+          <div className="flex items-center gap-4">
+            <Link to="/privacy" className="hover:text-foreground transition-colors">
+              Política de Privacidade
+            </Link>
+            <span>Português (Brasil)</span>
+          </div>
         </div>
       </footer>
     </div>

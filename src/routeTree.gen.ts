@@ -13,8 +13,10 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ConsentRouteImport } from './routes/consent'
+import { Route as DataDeletionRouteImport } from './routes/data-deletion'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as McpRouteImport } from './routes/mcp'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
@@ -49,6 +51,7 @@ import { Route as ApiPhotoEditsEditIdPreviewRouteImport } from './routes/api/pho
 import { Route as ApiPhotoEditsEditIdSettingsRouteImport } from './routes/api/photo-edits/$editId/settings'
 import { Route as ApiPhotoEditsEditIdVersionsRouteImport } from './routes/api/photo-edits/$editId/versions'
 import { Route as ApiSocialInstagramCallbackRouteImport } from './routes/api/social/instagram/callback'
+import { Route as ApiSocialInstagramDataDeletionRouteImport } from './routes/api/social/instagram/data-deletion'
 import { Route as AppContentItemIdDesignsDesignIdRouteImport } from './routes/_app/content/$itemId_.designs.$designId'
 import { Route as AppContentItemIdPhotosEditIdRouteImport } from './routes/_app/content/$itemId_.photos.$editId'
 
@@ -71,6 +74,11 @@ const ConsentRoute = ConsentRouteImport.update({
   path: '/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DataDeletionRoute = DataDeletionRouteImport.update({
+  id: '/data-deletion',
+  path: '/data-deletion',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
@@ -79,6 +87,11 @@ const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
 const McpRoute = McpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -261,6 +274,12 @@ const ApiSocialInstagramCallbackRoute =
     path: '/api/social/instagram/callback',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiSocialInstagramDataDeletionRoute =
+  ApiSocialInstagramDataDeletionRouteImport.update({
+    id: '/api/social/instagram/data-deletion',
+    path: '/api/social/instagram/data-deletion',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AppContentItemIdDesignsDesignIdRoute =
   AppContentItemIdDesignsDesignIdRouteImport.update({
     id: '/content/$itemId_/designs/$designId',
@@ -278,8 +297,10 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/connect': typeof ConnectRoute
   '/consent': typeof ConsentRoute
+  '/data-deletion': typeof DataDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -312,6 +333,7 @@ export interface FileRoutesByFullPath {
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
+  '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -321,8 +343,10 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/connect': typeof ConnectRoute
   '/consent': typeof ConsentRoute
+  '/data-deletion': typeof DataDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -355,6 +379,7 @@ export interface FileRoutesByTo {
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
+  '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
   '/api/designs/$designId': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -366,8 +391,10 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/connect': typeof ConnectRoute
   '/consent': typeof ConsentRoute
+  '/data-deletion': typeof DataDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -400,6 +427,7 @@ export interface FileRoutesById {
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
+  '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/_app/content/$itemId_/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -411,8 +439,10 @@ export interface FileRouteTypes {
     | '/'
     | '/connect'
     | '/consent'
+    | '/data-deletion'
     | '/forgot-password'
     | '/mcp'
+    | '/privacy'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -445,6 +475,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
+    | '/api/social/instagram/data-deletion'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/content/$itemId/designs/$designId'
@@ -454,8 +485,10 @@ export interface FileRouteTypes {
     | '/'
     | '/connect'
     | '/consent'
+    | '/data-deletion'
     | '/forgot-password'
     | '/mcp'
+    | '/privacy'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -488,6 +521,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
+    | '/api/social/instagram/data-deletion'
     | '/api/designs/$designId'
     | '/api/photo-edits/$editId'
     | '/content/$itemId/designs/$designId'
@@ -498,8 +532,10 @@ export interface FileRouteTypes {
     | '/_app'
     | '/connect'
     | '/consent'
+    | '/data-deletion'
     | '/forgot-password'
     | '/mcp'
+    | '/privacy'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -532,6 +568,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
+    | '/api/social/instagram/data-deletion'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/_app/content/$itemId_/designs/$designId'
@@ -543,8 +580,10 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   ConnectRoute: typeof ConnectRoute
   ConsentRoute: typeof ConsentRoute
+  DataDeletionRoute: typeof DataDeletionRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   McpRoute: typeof McpRoute
+  PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
@@ -568,6 +607,7 @@ export interface RootRouteChildren {
   ApiPhotoEditsEditIdSettingsRoute: typeof ApiPhotoEditsEditIdSettingsRoute
   ApiPhotoEditsEditIdVersionsRoute: typeof ApiPhotoEditsEditIdVersionsRoute
   ApiSocialInstagramCallbackRoute: typeof ApiSocialInstagramCallbackRoute
+  ApiSocialInstagramDataDeletionRoute: typeof ApiSocialInstagramDataDeletionRoute
   ApiDesignsDesignIdIndexRoute: typeof ApiDesignsDesignIdIndexRoute
   ApiPhotoEditsEditIdIndexRoute: typeof ApiPhotoEditsEditIdIndexRoute
 }
@@ -602,6 +642,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/data-deletion': {
+      id: '/data-deletion'
+      path: '/data-deletion'
+      fullPath: '/data-deletion'
+      preLoaderRoute: typeof DataDeletionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/forgot-password': {
       id: '/forgot-password'
       path: '/forgot-password'
@@ -614,6 +661,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp'
       fullPath: '/mcp'
       preLoaderRoute: typeof McpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -854,6 +908,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSocialInstagramCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/social/instagram/data-deletion': {
+      id: '/api/social/instagram/data-deletion'
+      path: '/api/social/instagram/data-deletion'
+      fullPath: '/api/social/instagram/data-deletion'
+      preLoaderRoute: typeof ApiSocialInstagramDataDeletionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/content/$itemId_/designs/$designId': {
       id: '/_app/content/$itemId_/designs/$designId'
       path: '/content/$itemId/designs/$designId'
@@ -906,8 +967,10 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   ConnectRoute: ConnectRoute,
   ConsentRoute: ConsentRoute,
+  DataDeletionRoute: DataDeletionRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   McpRoute: McpRoute,
+  PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
@@ -931,6 +994,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPhotoEditsEditIdSettingsRoute: ApiPhotoEditsEditIdSettingsRoute,
   ApiPhotoEditsEditIdVersionsRoute: ApiPhotoEditsEditIdVersionsRoute,
   ApiSocialInstagramCallbackRoute: ApiSocialInstagramCallbackRoute,
+  ApiSocialInstagramDataDeletionRoute: ApiSocialInstagramDataDeletionRoute,
   ApiDesignsDesignIdIndexRoute: ApiDesignsDesignIdIndexRoute,
   ApiPhotoEditsEditIdIndexRoute: ApiPhotoEditsEditIdIndexRoute,
 }

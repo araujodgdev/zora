@@ -9,6 +9,8 @@ import {
   decryptToken,
   encryptToken,
   getValidInstagramAccessToken,
+  parseMetaSignedRequest,
+  processMetaDataDeletionRequest,
   signPublicMediaUrl,
   verifyPublicMediaSignature,
 } from './instagram-native.server'
@@ -255,5 +257,58 @@ describe('instagram native integration', () => {
       .from(socialOauthToken)
       .where(eq(socialOauthToken.connectionId, completed.connection.id))
     expect(tokens).toHaveLength(0)
+  })
+
+  it('verifies Meta signed_request and deletes matching Instagram connections on data deletion callback', async () => {
+    const appSecret = 'meta-app-secret-xyz'
+    const payloadJson = JSON.stringify({
+      algorithm: 'HMAC-SHA256',
+      user_id: '17841400999',
+      issued_at: 1700000000,
+    })
+    const b64u = (bytes: Uint8Array) =>
+      btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+    const encodedPayload = b64u(new TextEncoder().encode(payloadJson))
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(appSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    )
+    const sig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(encodedPayload)),
+    )
+    const signedRequest = `${b64u(sig)}.${encodedPayload}`
+
+    // Rejects invalid signature
+    expect(await parseMetaSignedRequest(`bad.${encodedPayload}`, appSecret)).toBeNull()
+    expect(await parseMetaSignedRequest(signedRequest, 'wrong-secret')).toBeNull()
+
+    // Seed an Instagram connection for user_id 17841400999
+    const started = await startChannelConnection(
+      db,
+      null,
+      { organizationId: 'org-1', userId: 'u-1', channel: 'instagram' },
+      new Date(),
+      { appId: 'ig-1', appSecret, appUrl: APP_URL, encryptionSecret: SECRET },
+    )
+    await db
+      .update((await import('../db/schema')).socialConnection)
+      .set({ status: 'connected', accountId: '17841400999', pendingState: null })
+      .where(eq((await import('../db/schema')).socialConnection.id, started.connection.id))
+
+    const res = await processMetaDataDeletionRequest(
+      db,
+      { appSecret, appUrl: APP_URL },
+      signedRequest,
+    )
+    expect(res).not.toBeNull()
+    expect(res!.deletedConnections).toBe(1)
+    expect(res!.confirmation_code).toMatch(/^zora_[a-f0-9]{16}$/)
+    expect(res!.url).toBe(`${APP_URL}/data-deletion?code=${res!.confirmation_code}`)
   })
 })

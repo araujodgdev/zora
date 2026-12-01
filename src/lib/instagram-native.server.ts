@@ -25,6 +25,8 @@ export const INSTAGRAM_LONG_LIVED_TOKEN_URL = 'https://graph.instagram.com/acces
 export const INSTAGRAM_REFRESH_TOKEN_URL = 'https://graph.instagram.com/refresh_access_token'
 
 export const INSTAGRAM_CALLBACK_PATH = '/api/social/instagram/callback'
+export const INSTAGRAM_DATA_DELETION_PATH = '/api/social/instagram/data-deletion'
+export const DATA_DELETION_STATUS_PATH = '/data-deletion'
 export const PUBLIC_MEDIA_PATH_PREFIX = '/api/public-media'
 
 export const INSTAGRAM_NATIVE_SCOPES = [
@@ -656,5 +658,106 @@ export function createNativeInstagramClient(
         reviewPendingScopes: [],
       }
     },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Meta Data Deletion Request Callback (`signed_request` HMAC-SHA256)
+// ---------------------------------------------------------------------------
+
+export type MetaSignedRequestPayload = {
+  algorithm?: string
+  user_id?: string | number
+  issued_at?: number
+  expires?: number
+}
+
+/**
+ * Verifies and parses a Meta `signed_request` (`<b64url_sig>.<b64url_payload>`)
+ * using HMAC-SHA256 with the app secret, per Meta's Data Deletion Callback spec.
+ */
+export async function parseMetaSignedRequest(
+  signedRequest: string,
+  appSecret: string,
+): Promise<MetaSignedRequestPayload | null> {
+  const dot = signedRequest.indexOf('.')
+  if (dot <= 0 || dot === signedRequest.length - 1) return null
+  const encodedSig = signedRequest.slice(0, dot).trim()
+  const encodedPayload = signedRequest.slice(dot + 1).trim()
+  if (!encodedSig || !encodedPayload) return null
+
+  let sigBytes: Uint8Array
+  let payloadBytes: Uint8Array
+  try {
+    sigBytes = fromBase64Url(encodedSig)
+    payloadBytes = fromBase64Url(encodedPayload)
+  } catch {
+    return null
+  }
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(appSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  )
+  const valid = await crypto.subtle.verify(
+    'HMAC',
+    key,
+    sigBytes as BufferSource,
+    new TextEncoder().encode(encodedPayload) as BufferSource,
+  )
+  if (!valid) return null
+
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as unknown
+    const obj = asRecord(parsed)
+    if (!obj) return null
+    if (obj.algorithm && String(obj.algorithm).toUpperCase() !== 'HMAC-SHA256') return null
+    return obj as MetaSignedRequestPayload
+  } catch {
+    return null
+  }
+}
+
+export type MetaDataDeletionResult = {
+  url: string
+  confirmation_code: string
+  deletedConnections: number
+}
+
+/**
+ * Processes a verified Meta Data Deletion Request: deletes all Instagram
+ * connections (and cascaded encrypted OAuth tokens) for the given Meta
+ * `user_id`, and returns the `{ url, confirmation_code }` JSON Meta expects.
+ */
+export async function processMetaDataDeletionRequest(
+  db: Database,
+  config: Pick<InstagramNativeConfig, 'appSecret' | 'appUrl'>,
+  signedRequest: string,
+): Promise<MetaDataDeletionResult | null> {
+  const payload = await parseMetaSignedRequest(signedRequest, config.appSecret)
+  if (!payload) return null
+
+  const metaUserId = asString(payload.user_id)
+  let deletedConnections = 0
+  if (metaUserId) {
+    const deleted = await db
+      .delete(socialConnection)
+      .where(
+        and(eq(socialConnection.channel, 'instagram'), eq(socialConnection.accountId, metaUserId)),
+      )
+      .returning({ id: socialConnection.id })
+    deletedConnections = deleted.length
+  }
+
+  const confirmationCode = `zora_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+  const statusUrl = `${config.appUrl.replace(/\/+$/, '')}${DATA_DELETION_STATUS_PATH}?code=${encodeURIComponent(confirmationCode)}`
+
+  return {
+    url: statusUrl,
+    confirmation_code: confirmationCode,
+    deletedConnections,
   }
 }
