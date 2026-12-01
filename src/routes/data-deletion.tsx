@@ -25,6 +25,15 @@ export const Route = createFileRoute('/data-deletion')({
         content:
           'Status de solicitação de exclusão de dados do Instagram/Meta e instruções para remoção completa da conta no Zora.',
       },
+      { property: 'og:title', content: 'Exclusão de Dados · Zora' },
+      {
+        property: 'og:description',
+        content:
+          'Status de solicitação de exclusão de dados do Instagram/Meta e instruções para remoção completa da conta no Zora.',
+      },
+      { property: 'og:type', content: 'website' },
+      { property: 'og:url', content: 'https://zora.lume.software/data-deletion' },
+      { property: 'og:image', content: 'https://zora.lume.software/icons/icon-512.png' },
     ],
   }),
   component: DataDeletionPage,

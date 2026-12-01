@@ -27,6 +27,8 @@ export const Route = createFileRoute('/privacy')({
           'Saiba quais dados o Zora coleta, como processamos informações das integrações sociais (incluindo Instagram/Meta) e como solicitar a exclusão dos seus dados.',
       },
       { property: 'og:type', content: 'website' },
+      { property: 'og:url', content: 'https://zora.lume.software/privacy' },
+      { property: 'og:image', content: 'https://zora.lume.software/icons/icon-512.png' },
     ],
   }),
   component: PrivacyPage,
