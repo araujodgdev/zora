@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DESKTOP_SIDECARS,
-  editorBuildArgs,
-  executableName,
   isInstallerFile,
   packageProfile,
   parseHostTriple,
   parsePackageArgs,
-  sidecarFileName,
   tauriBuildArgs,
 } from '../../scripts/lib/desktop-package.ts'
 
@@ -32,95 +28,41 @@ describe('parseHostTriple', () => {
   })
 })
 
-describe('sidecar names', () => {
-  it('adds .exe only on Windows', () => {
-    expect(executableName('vectorcraft', 'x86_64-pc-windows-msvc')).toBe('vectorcraft.exe')
-    expect(executableName('vectorcraft', 'x86_64-unknown-linux-gnu')).toBe('vectorcraft')
-  })
-
-  it('builds the externalBin file names Tauri expects', () => {
-    expect(sidecarFileName('zora-studio', 'x86_64-pc-windows-msvc')).toBe(
-      'zora-studio-x86_64-pc-windows-msvc.exe',
-    )
-    expect(sidecarFileName('zora-lightcraft', 'aarch64-apple-darwin')).toBe(
-      'zora-lightcraft-aarch64-apple-darwin',
-    )
-  })
-
-  it('lists Studio before LightCraft (built sequentially in that order)', () => {
-    expect(DESKTOP_SIDECARS.map((sidecar) => sidecar.cargoPackage)).toEqual([
-      'vectorcraft',
-      'lightcraft',
-    ])
-  })
-})
-
 describe('parsePackageArgs', () => {
-  it('defaults to a full release package', () => {
+  it('defaults to a release package', () => {
     const options = parsePackageArgs([])
     expect(options).toMatchObject({
       debug: false,
-      skipEditors: false,
-      stageOnly: false,
       dryRun: false,
-      studioDir: null,
-      lightcraftDir: null,
       bundles: null,
+      help: false,
     })
     expect(packageProfile(options)).toBe('release')
   })
 
   it('parses flags and values (separate and inline)', () => {
-    const options = parsePackageArgs([
-      '--debug',
-      '--skip-editors',
-      '--stage-only',
-      '--dry-run',
-      '--studio-dir',
-      '../vec',
-      '--lightcraft-dir=../lc',
-      '--bundles',
-      'nsis',
-    ])
+    const options = parsePackageArgs(['--debug', '--dry-run', '--bundles', 'nsis'])
     expect(options).toMatchObject({
       debug: true,
-      skipEditors: true,
-      stageOnly: true,
       dryRun: true,
-      studioDir: '../vec',
-      lightcraftDir: '../lc',
       bundles: 'nsis',
     })
     expect(packageProfile(options)).toBe('debug')
+
+    expect(parsePackageArgs(['--bundles=nsis,msi'])).toMatchObject({
+      bundles: 'nsis,msi',
+    })
   })
 
   it('rejects unknown options and missing values', () => {
     expect(() => parsePackageArgs(['--release'])).toThrow(/Unknown option/)
-    expect(() => parsePackageArgs(['--studio-dir'])).toThrow(/needs a value/)
+    expect(() => parsePackageArgs(['--skip-editors'])).toThrow(/Unknown option/)
     expect(() => parsePackageArgs(['--bundles', '--debug'])).toThrow(/needs a value/)
     expect(() => parsePackageArgs(['--bundles='])).toThrow(/needs a value/)
   })
 })
 
 describe('commands', () => {
-  it('builds one editor binary per cargo call', () => {
-    expect(editorBuildArgs('vectorcraft', 'release')).toEqual([
-      'build',
-      '-p',
-      'vectorcraft',
-      '--bin',
-      'vectorcraft',
-      '--release',
-    ])
-    expect(editorBuildArgs('lightcraft', 'debug')).toEqual([
-      'build',
-      '-p',
-      'lightcraft',
-      '--bin',
-      'lightcraft',
-    ])
-  })
-
   it('passes the bundle overlay, --debug and --bundles to tauri build', () => {
     expect(tauriBuildArgs('conf.json', { debug: false, bundles: null })).toEqual([
       'build',

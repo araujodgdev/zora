@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { CHANNEL_LABELS } from '@/lib/content'
+import { isZoraDesktop, openExternalUrl } from '@/lib/desktop-bridge'
 import { loadQuery } from '@/lib/route-query'
 import {
   SOCIAL_CHANNELS,
@@ -204,6 +205,12 @@ function ChannelConnectionCard({
   }, [isPending, configured, channel])
 
   function openPopup(url: string) {
+    if (isZoraDesktop()) {
+      void openExternalUrl(url).catch(() => {
+        toast.error('Não foi possível abrir o navegador padrão.')
+      })
+      return
+    }
     const width = 620
     const height = 740
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2))

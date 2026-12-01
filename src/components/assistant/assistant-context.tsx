@@ -1,10 +1,16 @@
+import { useHydrated } from '@tanstack/react-router'
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
+import { isZoraDesktop } from '@/lib/desktop-bridge'
 import { useFeatureFlag } from '@/lib/feature-flags.queries'
 
 type AssistantPanelState = {
-  /** The `assistant` flag is on for the signed-in user. */
+  /** The assistant panel is available (cloud `assistant` flag or Zora Desktop ACP). */
   enabled: boolean
+  /** The cloud `assistant` feature flag is on for the signed-in user. */
+  cloudEnabled: boolean
+  /** Running inside Zora Desktop where local Antigravity (ACP) is available. */
+  desktop: boolean
   open: boolean
   setOpen: (open: boolean) => void
   toggle: () => void
@@ -54,7 +60,10 @@ export function setAssistantPanelOpen(open: boolean) {
  * and toggles with Ctrl/Cmd+J.
  */
 export function AssistantPanelProvider({ children }: { children: ReactNode }) {
-  const enabled = useFeatureFlag('assistant')
+  const cloudEnabled = useFeatureFlag('assistant')
+  const hydrated = useHydrated()
+  const desktop = hydrated && isZoraDesktop()
+  const enabled = cloudEnabled || desktop
   const open = useSyncExternalStore(subscribe, readOpen, readOpenOnServer)
   const setOpen = useCallback((next: boolean) => setAssistantPanelOpen(next), [])
   const toggle = useCallback(() => setAssistantPanelOpen(!readOpen()), [])
@@ -72,8 +81,8 @@ export function AssistantPanelProvider({ children }: { children: ReactNode }) {
   }, [enabled, toggle])
 
   const value = useMemo(
-    () => ({ enabled, open: enabled && open, setOpen, toggle }),
-    [enabled, open, setOpen, toggle],
+    () => ({ enabled, cloudEnabled, desktop, open: enabled && open, setOpen, toggle }),
+    [enabled, cloudEnabled, desktop, open, setOpen, toggle],
   )
   return <AssistantPanelContext.Provider value={value}>{children}</AssistantPanelContext.Provider>
 }

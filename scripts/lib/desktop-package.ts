@@ -1,56 +1,22 @@
 // Pure helpers for `scripts/desktop-package.ts` (unit-tested in
-// `src/lib/desktop-package.test.ts`): target-triple parsing, sidecar names,
-// CLI arguments and the commands the packager runs.
+// `src/lib/desktop-package.test.ts`): target-triple parsing, CLI arguments
+// and the Tauri build command.
 
 export type PackageProfile = 'debug' | 'release'
 
 export type PackageOptions = {
   /** Package `debug` profile binaries (fast local installer test). */
   debug: boolean
-  /** Do not compile the editors; only copy already-built binaries. */
-  skipEditors: boolean
-  /** Stage the sidecars into `desktop/src-tauri/binaries/` without `tauri build`. */
-  stageOnly: boolean
-  /** Print what would happen and exit without touching anything. */
+  /** Print what would happen and exit without changing anything. */
   dryRun: boolean
-  /** Zora Studio repo (default `../zora-vector`). */
-  studioDir: string | null
-  /** Zora LightCraft repo (default `../zora-lightcraft`). */
-  lightcraftDir: string | null
   /** Pass-through for `tauri build --bundles` (e.g. `nsis`, `nsis,msi`). */
   bundles: string | null
   help: boolean
 }
 
-export type DesktopSidecar = {
-  /** `externalBin` name, also the installed executable name. */
-  sidecar: 'zora-studio' | 'zora-lightcraft'
-  label: string
-  /** Cargo package and binary built in the editor repo. */
-  cargoPackage: 'vectorcraft' | 'lightcraft'
-  /** Default editor repo, relative to the Zora project root. */
-  defaultDir: string
-}
-
-/** Built in this order, strictly one at a time. */
-export const DESKTOP_SIDECARS: ReadonlyArray<DesktopSidecar> = [
-  {
-    sidecar: 'zora-studio',
-    label: 'Zora Studio',
-    cargoPackage: 'vectorcraft',
-    defaultDir: '../zora-vector',
-  },
-  {
-    sidecar: 'zora-lightcraft',
-    label: 'Zora LightCraft',
-    cargoPackage: 'lightcraft',
-    defaultDir: '../zora-lightcraft',
-  },
-]
-
 /**
- * Environment for every Rust build the packager starts: no incremental cache
- * and two jobs keep a release build within ~15 GB RAM on Windows.
+ * Environment for Rust builds started by the packager: no incremental cache
+ * and two jobs keep release builds within a modest RAM budget on Windows.
  */
 export const LOW_MEMORY_CARGO_ENV = {
   CARGO_INCREMENTAL: '0',
@@ -59,14 +25,10 @@ export const LOW_MEMORY_CARGO_ENV = {
 
 export const PACKAGE_USAGE = `Usage: node scripts/desktop-package.ts [options]
 
-  --debug                 package debug-profile binaries instead of release
-  --skip-editors          do not compile vectorcraft/lightcraft; copy existing builds
-  --stage-only            stage sidecars into desktop/src-tauri/binaries/ only
-  --dry-run               print the plan and exit without changing anything
-  --studio-dir <path>     Zora Studio repo (default ../zora-vector)
-  --lightcraft-dir <path> Zora LightCraft repo (default ../zora-lightcraft)
-  --bundles <list>        pass-through to \`tauri build --bundles\` (e.g. nsis)
-  --help                  show this help`
+  --debug             package debug-profile binaries instead of release
+  --dry-run           print the plan and exit without changing anything
+  --bundles <list>    pass-through to \`tauri build --bundles\` (e.g. nsis)
+  --help              show this help`
 
 /** The `host:` line of `rustc -vV`. */
 export function parseHostTriple(rustcVersionOutput: string): string {
@@ -77,20 +39,6 @@ export function parseHostTriple(rustcVersionOutput: string): string {
   return match[1]
 }
 
-export function isWindowsTriple(triple: string): boolean {
-  return triple.includes('-windows-')
-}
-
-/** `base` with the platform's executable extension. */
-export function executableName(base: string, triple: string): string {
-  return isWindowsTriple(triple) ? `${base}.exe` : base
-}
-
-/** File name Tauri expects for an `externalBin` entry: `<name>-<triple>[.exe]`. */
-export function sidecarFileName(sidecar: string, triple: string): string {
-  return executableName(`${sidecar}-${triple}`, triple)
-}
-
 export function packageProfile(options: Pick<PackageOptions, 'debug'>): PackageProfile {
   return options.debug ? 'debug' : 'release'
 }
@@ -98,11 +46,7 @@ export function packageProfile(options: Pick<PackageOptions, 'debug'>): PackageP
 export function parsePackageArgs(argv: ReadonlyArray<string>): PackageOptions {
   const options: PackageOptions = {
     debug: false,
-    skipEditors: false,
-    stageOnly: false,
     dryRun: false,
-    studioDir: null,
-    lightcraftDir: null,
     bundles: null,
     help: false,
   }
@@ -115,9 +59,10 @@ export function parsePackageArgs(argv: ReadonlyArray<string>): PackageOptions {
   }
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
-    const [flag, inline] = arg.startsWith('--') && arg.includes('=')
-      ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
-      : [arg, undefined]
+    const [flag, inline] =
+      arg.startsWith('--') && arg.includes('=')
+        ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
+        : [arg, undefined]
     const takeValue = (): string => {
       if (inline !== undefined) {
         if (inline.trim() === '') throw new Error(`${flag} needs a value.`)
@@ -131,24 +76,12 @@ export function parsePackageArgs(argv: ReadonlyArray<string>): PackageOptions {
       case '--debug':
         options.debug = true
         break
-      case '--skip-editors':
-        options.skipEditors = true
-        break
-      case '--stage-only':
-        options.stageOnly = true
-        break
       case '--dry-run':
         options.dryRun = true
         break
       case '--help':
       case '-h':
         options.help = true
-        break
-      case '--studio-dir':
-        options.studioDir = takeValue()
-        break
-      case '--lightcraft-dir':
-        options.lightcraftDir = takeValue()
         break
       case '--bundles':
         options.bundles = takeValue()
@@ -160,14 +93,7 @@ export function parsePackageArgs(argv: ReadonlyArray<string>): PackageOptions {
   return options
 }
 
-/** `cargo` arguments that build one editor binary. */
-export function editorBuildArgs(cargoPackage: string, profile: PackageProfile): string[] {
-  const args = ['build', '-p', cargoPackage, '--bin', cargoPackage]
-  if (profile === 'release') args.push('--release')
-  return args
-}
-
-/** `tauri` CLI arguments that produce the single installer. */
+/** `tauri` CLI arguments that produce the desktop installer. */
 export function tauriBuildArgs(
   bundleConfigPath: string,
   options: Pick<PackageOptions, 'debug' | 'bundles'>,

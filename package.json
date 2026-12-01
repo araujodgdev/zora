@@ -29,7 +29,7 @@
     "desktop:build": "cargo build --release --manifest-path desktop/src-tauri/Cargo.toml",
     "desktop:check": "cargo check --manifest-path desktop/src-tauri/Cargo.toml",
     "desktop:package": "node scripts/desktop-package.ts",
-    "desktop:package:debug": "node scripts/desktop-package.ts --debug --skip-editors"
+    "desktop:package:debug": "node scripts/desktop-package.ts --debug"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.111",

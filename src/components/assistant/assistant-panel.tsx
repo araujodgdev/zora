@@ -12,6 +12,26 @@ import { useAssistantPanel } from './assistant-context'
 // Chat runtime (@cloudflare/ai-chat, agents, partysocket, ai) loads only when
 // the user opens the panel, keeping the main `_app` bundle light.
 const AssistantChat = lazy(() => import('./assistant-chat'))
+const AcpAssistantChat = lazy(() => import('./acp-assistant-chat'))
+
+type AssistantEngine = 'acp' | 'cloud'
+const ENGINE_STORAGE_KEY = 'zora_assistant_engine'
+
+function loadPreferredEngine(): AssistantEngine {
+  try {
+    return window.localStorage.getItem(ENGINE_STORAGE_KEY) === 'cloud' ? 'cloud' : 'acp'
+  } catch {
+    return 'acp'
+  }
+}
+
+function savePreferredEngine(engine: AssistantEngine) {
+  try {
+    window.localStorage.setItem(ENGINE_STORAGE_KEY, engine)
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 const appRoute = getRouteApi('/_app')
 
@@ -103,11 +123,27 @@ const RESIZE_HANDLES: ReadonlyArray<{ dir: ResizeDir; className: string }> = [
  * conversation.
  */
 export function AssistantPanel() {
-  const { enabled, open, setOpen } = useAssistantPanel()
+  const { enabled, cloudEnabled, desktop, open, setOpen } = useAssistantPanel()
   const { workspace } = appRoute.useRouteContext()
   const fullScreen = !useMediaQuery(FLOATING_QUERY, true)
   const fun = useUiMode() === 'fun'
   const panelRef = useRef<HTMLElement>(null)
+  const [preferredEngine, setPreferredEngine] = useState<AssistantEngine>(() =>
+    typeof window !== 'undefined' ? loadPreferredEngine() : 'acp',
+  )
+  const activeEngine: AssistantEngine = desktop
+    ? cloudEnabled
+      ? preferredEngine
+      : 'acp'
+    : 'cloud'
+
+  const toggleEngine = useCallback(() => {
+    setPreferredEngine((current) => {
+      const next: AssistantEngine = current === 'acp' ? 'cloud' : 'acp'
+      savePreferredEngine(next)
+      return next
+    })
+  }, [])
 
   const [rect, setRect] = useState<WindowRect | null>(() =>
     typeof window !== 'undefined' ? loadWindowRect() : null,
@@ -298,13 +334,50 @@ export function AssistantPanel() {
           ))
         : null}
       <Suspense fallback={<AssistantChatFallback onClose={() => setOpen(false)} />}>
-        <AssistantChat
-          key={workspace.id}
-          fullScreen={fullScreen}
-          onDragHeader={startDrag}
-          onResetRect={resetRect}
-          onClose={() => setOpen(false)}
-        />
+        {activeEngine === 'acp' ? (
+          <AcpAssistantChat
+            key={`acp-${workspace.id}`}
+            workspaceName={workspace.name}
+            fullScreen={fullScreen}
+            onDragHeader={startDrag}
+            onResetRect={resetRect}
+            onClose={() => setOpen(false)}
+            engineSwitcher={
+              cloudEnabled ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={toggleEngine}
+                  title="Alternar para Zora Cloud"
+                >
+                  Cloud
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <AssistantChat
+            key={workspace.id}
+            fullScreen={fullScreen}
+            onDragHeader={startDrag}
+            onResetRect={resetRect}
+            onClose={() => setOpen(false)}
+            engineSwitcher={
+              desktop ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={toggleEngine}
+                  title="Alternar para Antigravity (local)"
+                >
+                  Antigravity
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
       </Suspense>
     </aside>
   )

@@ -1,26 +1,26 @@
-//! Zora Desktop shell: a Tauri v2 window onto the Zora web app, plus a
-//! loopback bridge and lifecycle management for the native editors.
+//! Zora Desktop shell: a lightweight Tauri v2 window onto the Zora web app,
+//! plus an Agent Client Protocol (ACP) bridge for local `agy acp` sessions.
 
-mod binaries;
-mod editors;
-mod proxy;
+mod acp;
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use serde_json::Value;
+use tauri::webview::NewWindowResponse;
+use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
-use editors::{EditorKind, EditorRegistry, OpenEditorInfo, OpenOutcome, OpenRequest};
+use acp::{AcpConnectResult, AcpManager, AcpStatus};
 
 const DEFAULT_SERVER_URL: &str = "https://zora.lume.software";
 
 /// App-wide state shared with every command.
 pub struct DesktopState {
     server_url: String,
-    registry: EditorRegistry,
-    bridge: proxy::Bridge,
+    acp: AcpManager,
 }
 
 #[derive(Serialize)]
@@ -31,16 +31,7 @@ struct DesktopInfo {
     server_url: String,
     studio_available: bool,
     lightcraft_available: bool,
-}
-
-#[derive(Serialize)]
-struct FocusResult {
-    focused: bool,
-}
-
-#[derive(Serialize)]
-struct CloseResult {
-    closed: bool,
+    agy_installed: bool,
 }
 
 /// Resolve the server URL from `--url <url>` / `--url=<url>`, then
@@ -96,6 +87,28 @@ fn normalize_server_url(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Validate an external URL before handing it to the OS default browser.
+/// Only `http:` and `https:` URLs are allowed.
+fn validate_external_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    let parsed = Url::parse(trimmed)
+        .map_err(|_| format!("URL externa inválida: \"{trimmed}\"."))?;
+    match parsed.scheme() {
+        "http" | "https" if parsed.host_str().is_some() => Ok(parsed),
+        _ => Err(format!(
+            "Esquema de URL não permitido: \"{}\". Use http:// ou https://.",
+            parsed.scheme()
+        )),
+    }
+}
+
+/// Returns `true` when `target` shares scheme, host and effective port with `origin`.
+fn is_same_origin(target: &Url, origin: &Url) -> bool {
+    target.scheme() == origin.scheme()
+        && target.host_str() == origin.host_str()
+        && target.port_or_known_default() == origin.port_or_known_default()
+}
+
 /// Cheap TCP reachability probe used to decide between the remote app and the
 /// local offline fallback at startup (and while reconnecting).
 fn server_reachable(server_url: &str) -> bool {
@@ -109,9 +122,14 @@ fn server_reachable(server_url: &str) -> bool {
     let Ok(addrs) = (host, port).to_socket_addrs() else {
         return false;
     };
+    let timeout = if host == "localhost" || host == "127.0.0.1" {
+        Duration::from_millis(400)
+    } else {
+        Duration::from_millis(1500)
+    };
     addrs
         .into_iter()
-        .any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())
+        .any(|addr| TcpStream::connect_timeout(&addr, timeout).is_ok())
 }
 
 /// While the offline fallback is shown, poll the server and navigate the main
@@ -133,117 +151,128 @@ fn desktop_info(state: State<'_, DesktopState>) -> DesktopInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         server_url: state.server_url.clone(),
-        studio_available: binaries::resolve(EditorKind::Studio).is_some(),
-        lightcraft_available: binaries::resolve(EditorKind::Lightcraft).is_some(),
+        studio_available: false,
+        lightcraft_available: false,
+        agy_installed: acp::find_agy_binary().is_some(),
     }
 }
 
 #[tauri::command]
-async fn open_design_editor(
+fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = validate_external_url(&url)?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|err| format!("Não foi possível abrir o navegador: {err}"))
+}
+
+#[tauri::command]
+fn acp_status(state: State<'_, DesktopState>) -> AcpStatus {
+    state.acp.status()
+}
+
+#[tauri::command]
+async fn acp_connect(
     app: tauri::AppHandle,
     state: State<'_, DesktopState>,
-    design_id: String,
-    item_id: String,
-    name: String,
-    theme: String,
-) -> Result<OpenOutcome, String> {
-    editors::open(
-        &app,
-        &state.registry,
-        OpenRequest {
-            kind: EditorKind::Studio,
-            id: &design_id,
-            item_id: &item_id,
-            name: &name,
-            theme: &theme,
-            bridge_url: &state.bridge.url,
-            bridge_token: &state.bridge.token,
-        },
-    )
+) -> Result<AcpConnectResult, String> {
+    let manager = state.acp.clone();
+    tauri::async_runtime::spawn_blocking(move || manager.connect(&app))
+        .await
+        .map_err(|err| format!("Erro interno ao conectar ao Antigravity: {err}"))?
 }
 
 #[tauri::command]
-async fn open_photo_editor(
+async fn acp_authenticate(
     app: tauri::AppHandle,
     state: State<'_, DesktopState>,
-    edit_id: String,
-    item_id: String,
-    name: String,
-    theme: String,
-) -> Result<OpenOutcome, String> {
-    editors::open(
-        &app,
-        &state.registry,
-        OpenRequest {
-            kind: EditorKind::Lightcraft,
-            id: &edit_id,
-            item_id: &item_id,
-            name: &name,
-            theme: &theme,
-            bridge_url: &state.bridge.url,
-            bridge_token: &state.bridge.token,
-        },
-    )
+    method_id: String,
+) -> Result<AcpConnectResult, String> {
+    let manager = state.acp.clone();
+    tauri::async_runtime::spawn_blocking(move || manager.authenticate(&app, &method_id))
+        .await
+        .map_err(|err| format!("Erro interno na autenticação: {err}"))?
 }
 
 #[tauri::command]
-fn focus_editor(
+async fn acp_new_session(state: State<'_, DesktopState>) -> Result<AcpConnectResult, String> {
+    let manager = state.acp.clone();
+    tauri::async_runtime::spawn_blocking(move || manager.new_session())
+        .await
+        .map_err(|err| format!("Erro interno ao criar sessão: {err}"))?
+}
+
+#[tauri::command]
+fn acp_prompt(
+    app: tauri::AppHandle,
     state: State<'_, DesktopState>,
-    editor: String,
-    id: String,
-) -> Result<FocusResult, String> {
-    let kind = EditorKind::parse(&editor)
-        .ok_or_else(|| "Editor desconhecido: use \"studio\" ou \"lightcraft\".".to_string())?;
-    Ok(FocusResult {
-        focused: editors::focus(&state.registry, kind, &id),
-    })
+    text: String,
+) -> Result<(), String> {
+    state.acp.prompt(app, text)
 }
 
 #[tauri::command]
-fn close_editor(
+fn acp_cancel(state: State<'_, DesktopState>) -> Result<(), String> {
+    state.acp.cancel()
+}
+
+#[tauri::command]
+fn acp_respond_permission(
     state: State<'_, DesktopState>,
-    editor: String,
-    id: String,
-) -> Result<CloseResult, String> {
-    let kind = EditorKind::parse(&editor)
-        .ok_or_else(|| "Editor desconhecido: use \"studio\" ou \"lightcraft\".".to_string())?;
-    Ok(CloseResult {
-        closed: editors::close(&state.registry, kind, &id),
-    })
+    request_id: Value,
+    option_id: Option<String>,
+) -> Result<(), String> {
+    state.acp.respond_permission(request_id, option_id)
 }
 
 #[tauri::command]
-fn list_open_editors(state: State<'_, DesktopState>) -> Vec<OpenEditorInfo> {
-    state.registry.list()
+fn acp_disconnect(state: State<'_, DesktopState>) {
+    state.acp.disconnect();
 }
 
 pub fn run() {
     let server_url = resolve_server_url();
+    let acp_manager = AcpManager::default();
+    let exit_acp = acp_manager.clone();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
-            let handle = app.handle().clone();
-            let registry = EditorRegistry::default();
-            let bridge = proxy::start(handle.clone(), registry.clone(), server_url.clone())?;
             app.manage(DesktopState {
                 server_url: server_url.clone(),
-                registry,
-                bridge,
+                acp: acp_manager.clone(),
             });
 
             let parsed = Url::parse(&server_url)?;
             let reachable = server_reachable(&server_url);
             let url = if reachable {
-                WebviewUrl::External(parsed)
+                WebviewUrl::External(parsed.clone())
             } else {
                 WebviewUrl::App("index.html".into())
             };
+
+            let opener_handle = app.handle().clone();
+            let app_origin = parsed.clone();
+
             let mut builder = WebviewWindowBuilder::new(app, "main", url)
                 .title("Zora")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(900.0, 600.0)
                 .center()
-                .resizable(true);
+                .resizable(true)
+                .visible(true)
+                .focused(true)
+                .on_new_window(move |target_url, _features| {
+                    if is_same_origin(&target_url, &app_origin) {
+                        return NewWindowResponse::Allow;
+                    }
+                    if let Ok(valid) = validate_external_url(target_url.as_str()) {
+                        let _ = opener_handle
+                            .opener()
+                            .open_url(valid.as_str(), None::<&str>);
+                    }
+                    NewWindowResponse::Deny
+                });
+
             if !reachable {
                 // Expose the server URL to the offline fallback page.
                 builder = builder.initialization_script(format!(
@@ -252,6 +281,9 @@ pub fn run() {
                 ));
             }
             let window = builder.build()?;
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
             if !reachable {
                 spawn_reconnect_watcher(window, server_url.clone());
             }
@@ -259,14 +291,24 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_info,
-            open_design_editor,
-            open_photo_editor,
-            focus_editor,
-            close_editor,
-            list_open_editors
+            open_external_url,
+            acp_status,
+            acp_connect,
+            acp_authenticate,
+            acp_new_session,
+            acp_prompt,
+            acp_cancel,
+            acp_respond_permission,
+            acp_disconnect
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Falha ao iniciar o Zora Desktop.");
+
+    app.run(move |_handle, event| {
+        if let RunEvent::Exit = event {
+            exit_acp.disconnect();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -323,5 +365,45 @@ mod tests {
                 "expected reject: {raw}"
             );
         }
+    }
+
+    #[test]
+    fn validates_external_urls() {
+        assert!(validate_external_url("https://www.instagram.com/oauth/authorize?x=1").is_ok());
+        assert!(validate_external_url("http://localhost:8080/callback").is_ok());
+        for bad in [
+            "",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "cmd://test",
+            "https://",
+        ] {
+            assert!(
+                validate_external_url(bad).is_err(),
+                "expected reject external url: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_same_origin() {
+        let prod = Url::parse("https://zora.lume.software").unwrap();
+        assert!(is_same_origin(
+            &Url::parse("https://zora.lume.software/api/assets/123").unwrap(),
+            &prod
+        ));
+        assert!(is_same_origin(
+            &Url::parse("https://zora.lume.software:443/calendar").unwrap(),
+            &prod
+        ));
+        assert!(!is_same_origin(
+            &Url::parse("https://instagram.com/p/123").unwrap(),
+            &prod
+        ));
+        assert!(!is_same_origin(
+            &Url::parse("http://zora.lume.software/api/assets/123").unwrap(),
+            &prod
+        ));
     }
 }

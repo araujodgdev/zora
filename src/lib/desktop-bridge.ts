@@ -22,6 +22,7 @@ export type DesktopInfo = {
   serverUrl: string
   studioAvailable: boolean
   lightcraftAvailable: boolean
+  agyInstalled?: boolean
 }
 
 export type OpenEditorResult = {
@@ -128,6 +129,11 @@ function invokeDesktop<T>(
 /** Returns version, platform, server URL and native editor availability. */
 export function getDesktopInfo(deps?: DesktopBridgeDeps): Promise<DesktopInfo> {
   return invokeDesktop<DesktopInfo>('desktop_info', undefined, deps)
+}
+
+/** Opens an `http(s)` URL in the user's default OS browser. */
+export function openExternalUrl(url: string, deps?: DesktopBridgeDeps): Promise<void> {
+  return invokeDesktop<void>('open_external_url', { url }, deps)
 }
 
 /** Launches (or focuses) the native Zora Studio window for a design. */

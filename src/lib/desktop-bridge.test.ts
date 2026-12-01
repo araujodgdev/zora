@@ -7,6 +7,7 @@ import {
   isDesktopClosedPayload,
   isZoraDesktop,
   listOpenNativeEditors,
+  openExternalUrl,
   openNativeDesignEditor,
   openNativePhotoEditor,
   parseDesktopEditorEvent,
@@ -97,6 +98,9 @@ describe('desktop IPC wrappers', () => {
     const deps: DesktopBridgeDeps = { isDesktop: () => false, invoke }
 
     await expect(getDesktopInfo(deps)).rejects.toThrow('Zora Desktop is not available')
+    await expect(openExternalUrl('https://example.com', deps)).rejects.toThrow(
+      'Zora Desktop is not available',
+    )
     await expect(
       openNativeDesignEditor(
         { designId: 'd-1', itemId: 'i-1', name: 'Capa', theme: 'dark' },
@@ -131,6 +135,8 @@ describe('desktop IPC wrappers', () => {
       switch (cmd) {
         case 'desktop_info':
           return info
+        case 'open_external_url':
+          return undefined
         case 'open_design_editor':
           return { status: 'opened', pid: 4242 }
         case 'open_photo_editor':
@@ -151,6 +157,7 @@ describe('desktop IPC wrappers', () => {
     }
 
     expect(await getDesktopInfo(deps)).toEqual(info)
+    expect(await openExternalUrl('https://instagram.com/oauth', deps)).toBeUndefined()
     expect(
       await openNativeDesignEditor(
         { designId: 'd-1', itemId: 'i-1', name: 'Capa', theme: 'dark' },
@@ -175,6 +182,7 @@ describe('desktop IPC wrappers', () => {
 
     expect(invoke.mock.calls).toEqual([
       ['desktop_info', undefined],
+      ['open_external_url', { url: 'https://instagram.com/oauth' }],
       ['open_design_editor', { designId: 'd-1', itemId: 'i-1', name: 'Capa', theme: 'dark' }],
       ['open_photo_editor', { editId: 'e-1', itemId: 'i-1', name: 'Foto', theme: 'light' }],
       ['focus_editor', { editor: 'studio', id: 'd-1' }],

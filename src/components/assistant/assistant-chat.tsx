@@ -71,11 +71,13 @@ export default function AssistantChat({
   onDragHeader,
   onResetRect,
   onClose,
+  engineSwitcher,
 }: {
   fullScreen: boolean
   onDragHeader: (event: PointerEvent<HTMLElement>) => void
   onResetRect: () => void
   onClose: () => void
+  engineSwitcher?: ReactNode
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -210,6 +212,7 @@ export default function AssistantChat({
           ) : null}
         </div>
         <div className="flex items-center gap-1">
+          {engineSwitcher}
           {messages.length > 0 ? (
             <NewConversation disabled={busy} onConfirm={() => clearHistory()} />
           ) : null}
