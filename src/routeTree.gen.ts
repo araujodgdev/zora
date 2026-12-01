@@ -36,6 +36,7 @@ import { Route as AppContentItemIdRouteImport } from './routes/_app/content/$ite
 import { Route as AppContentNewRouteImport } from './routes/_app/content/new'
 import { Route as ApiAssetsAssetIdRouteImport } from './routes/api/assets/$assetId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiPublicMediaAssetIdRouteImport } from './routes/api/public-media/$assetId'
 import { Route as ApiContentItemIdAssetsRouteImport } from './routes/api/content/$itemId/assets'
 import { Route as ApiContentItemIdPhotoEditsRouteImport } from './routes/api/content/$itemId/photo-edits'
 import { Route as ApiDesignsDesignIdIndexRouteImport } from './routes/api/designs/$designId/index'
@@ -47,6 +48,7 @@ import { Route as ApiPhotoEditsEditIdOriginalRouteImport } from './routes/api/ph
 import { Route as ApiPhotoEditsEditIdPreviewRouteImport } from './routes/api/photo-edits/$editId/preview'
 import { Route as ApiPhotoEditsEditIdSettingsRouteImport } from './routes/api/photo-edits/$editId/settings'
 import { Route as ApiPhotoEditsEditIdVersionsRouteImport } from './routes/api/photo-edits/$editId/versions'
+import { Route as ApiSocialInstagramCallbackRouteImport } from './routes/api/social/instagram/callback'
 import { Route as AppContentItemIdDesignsDesignIdRouteImport } from './routes/_app/content/$itemId_.designs.$designId'
 import { Route as AppContentItemIdPhotosEditIdRouteImport } from './routes/_app/content/$itemId_.photos.$editId'
 
@@ -184,6 +186,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicMediaAssetIdRoute = ApiPublicMediaAssetIdRouteImport.update({
+  id: '/api/public-media/$assetId',
+  path: '/api/public-media/$assetId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiContentItemIdAssetsRoute = ApiContentItemIdAssetsRouteImport.update({
   id: '/api/content/$itemId/assets',
   path: '/api/content/$itemId/assets',
@@ -248,6 +255,12 @@ const ApiPhotoEditsEditIdVersionsRoute =
     path: '/api/photo-edits/$editId/versions',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiSocialInstagramCallbackRoute =
+  ApiSocialInstagramCallbackRouteImport.update({
+    id: '/api/social/instagram/callback',
+    path: '/api/social/instagram/callback',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AppContentItemIdDesignsDesignIdRoute =
   AppContentItemIdDesignsDesignIdRouteImport.update({
     id: '/content/$itemId_/designs/$designId',
@@ -287,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/content/new': typeof AppContentNewRoute
   '/api/assets/$assetId': typeof ApiAssetsAssetIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/public-media/$assetId': typeof ApiPublicMediaAssetIdRoute
   '/content/': typeof AppContentIndexRoute
   '/api/content/$itemId/assets': typeof ApiContentItemIdAssetsRoute
   '/api/content/$itemId/photo-edits': typeof ApiContentItemIdPhotoEditsRoute
@@ -297,6 +311,7 @@ export interface FileRoutesByFullPath {
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
+  '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -328,6 +343,7 @@ export interface FileRoutesByTo {
   '/content/new': typeof AppContentNewRoute
   '/api/assets/$assetId': typeof ApiAssetsAssetIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/public-media/$assetId': typeof ApiPublicMediaAssetIdRoute
   '/content': typeof AppContentIndexRoute
   '/api/content/$itemId/assets': typeof ApiContentItemIdAssetsRoute
   '/api/content/$itemId/photo-edits': typeof ApiContentItemIdPhotoEditsRoute
@@ -338,6 +354,7 @@ export interface FileRoutesByTo {
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
+  '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/designs/$designId': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -371,6 +388,7 @@ export interface FileRoutesById {
   '/_app/content/new': typeof AppContentNewRoute
   '/api/assets/$assetId': typeof ApiAssetsAssetIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/public-media/$assetId': typeof ApiPublicMediaAssetIdRoute
   '/_app/content/': typeof AppContentIndexRoute
   '/api/content/$itemId/assets': typeof ApiContentItemIdAssetsRoute
   '/api/content/$itemId/photo-edits': typeof ApiContentItemIdPhotoEditsRoute
@@ -381,6 +399,7 @@ export interface FileRoutesById {
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
+  '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/_app/content/$itemId_/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -414,6 +433,7 @@ export interface FileRouteTypes {
     | '/content/new'
     | '/api/assets/$assetId'
     | '/api/auth/$'
+    | '/api/public-media/$assetId'
     | '/content/'
     | '/api/content/$itemId/assets'
     | '/api/content/$itemId/photo-edits'
@@ -424,6 +444,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
+    | '/api/social/instagram/callback'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/content/$itemId/designs/$designId'
@@ -455,6 +476,7 @@ export interface FileRouteTypes {
     | '/content/new'
     | '/api/assets/$assetId'
     | '/api/auth/$'
+    | '/api/public-media/$assetId'
     | '/content'
     | '/api/content/$itemId/assets'
     | '/api/content/$itemId/photo-edits'
@@ -465,6 +487,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
+    | '/api/social/instagram/callback'
     | '/api/designs/$designId'
     | '/api/photo-edits/$editId'
     | '/content/$itemId/designs/$designId'
@@ -497,6 +520,7 @@ export interface FileRouteTypes {
     | '/_app/content/new'
     | '/api/assets/$assetId'
     | '/api/auth/$'
+    | '/api/public-media/$assetId'
     | '/_app/content/'
     | '/api/content/$itemId/assets'
     | '/api/content/$itemId/photo-edits'
@@ -507,6 +531,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
     | '/api/photo-edits/$editId/versions'
+    | '/api/social/instagram/callback'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/_app/content/$itemId_/designs/$designId'
@@ -532,6 +557,7 @@ export interface RootRouteChildren {
   WorkspacesNewRoute: typeof WorkspacesNewRoute
   ApiAssetsAssetIdRoute: typeof ApiAssetsAssetIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiPublicMediaAssetIdRoute: typeof ApiPublicMediaAssetIdRoute
   ApiContentItemIdAssetsRoute: typeof ApiContentItemIdAssetsRoute
   ApiContentItemIdPhotoEditsRoute: typeof ApiContentItemIdPhotoEditsRoute
   ApiDesignsDesignIdPreviewRoute: typeof ApiDesignsDesignIdPreviewRoute
@@ -541,6 +567,7 @@ export interface RootRouteChildren {
   ApiPhotoEditsEditIdPreviewRoute: typeof ApiPhotoEditsEditIdPreviewRoute
   ApiPhotoEditsEditIdSettingsRoute: typeof ApiPhotoEditsEditIdSettingsRoute
   ApiPhotoEditsEditIdVersionsRoute: typeof ApiPhotoEditsEditIdVersionsRoute
+  ApiSocialInstagramCallbackRoute: typeof ApiSocialInstagramCallbackRoute
   ApiDesignsDesignIdIndexRoute: typeof ApiDesignsDesignIdIndexRoute
   ApiPhotoEditsEditIdIndexRoute: typeof ApiPhotoEditsEditIdIndexRoute
 }
@@ -736,6 +763,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public-media/$assetId': {
+      id: '/api/public-media/$assetId'
+      path: '/api/public-media/$assetId'
+      fullPath: '/api/public-media/$assetId'
+      preLoaderRoute: typeof ApiPublicMediaAssetIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/content/$itemId/assets': {
       id: '/api/content/$itemId/assets'
       path: '/api/content/$itemId/assets'
@@ -813,6 +847,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPhotoEditsEditIdVersionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/social/instagram/callback': {
+      id: '/api/social/instagram/callback'
+      path: '/api/social/instagram/callback'
+      fullPath: '/api/social/instagram/callback'
+      preLoaderRoute: typeof ApiSocialInstagramCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/content/$itemId_/designs/$designId': {
       id: '/_app/content/$itemId_/designs/$designId'
       path: '/content/$itemId/designs/$designId'
@@ -879,6 +920,7 @@ const rootRouteChildren: RootRouteChildren = {
   WorkspacesNewRoute: WorkspacesNewRoute,
   ApiAssetsAssetIdRoute: ApiAssetsAssetIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiPublicMediaAssetIdRoute: ApiPublicMediaAssetIdRoute,
   ApiContentItemIdAssetsRoute: ApiContentItemIdAssetsRoute,
   ApiContentItemIdPhotoEditsRoute: ApiContentItemIdPhotoEditsRoute,
   ApiDesignsDesignIdPreviewRoute: ApiDesignsDesignIdPreviewRoute,
@@ -888,6 +930,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPhotoEditsEditIdPreviewRoute: ApiPhotoEditsEditIdPreviewRoute,
   ApiPhotoEditsEditIdSettingsRoute: ApiPhotoEditsEditIdSettingsRoute,
   ApiPhotoEditsEditIdVersionsRoute: ApiPhotoEditsEditIdVersionsRoute,
+  ApiSocialInstagramCallbackRoute: ApiSocialInstagramCallbackRoute,
   ApiDesignsDesignIdIndexRoute: ApiDesignsDesignIdIndexRoute,
   ApiPhotoEditsEditIdIndexRoute: ApiPhotoEditsEditIdIndexRoute,
 }

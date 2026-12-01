@@ -8,8 +8,10 @@ import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
 import { authMiddleware } from './auth-middleware'
 import { getServerEnv } from './env.server'
+import { createInstagramNativeConfig } from './instagram-native.server'
 import { getMediaBucket } from './media-bucket.server'
 import {
+  SOCIAL_CHANNELS,
   disconnectSocialConnectionSchema,
   listItemPublishJobsSchema,
   pollPublishJobSchema,
@@ -19,6 +21,7 @@ import {
   startSocialConnectionSchema,
 } from './social'
 import type {
+  SocialChannel,
   SocialConnection,
   SocialPublishJob,
   SocialResourceOption,
@@ -44,6 +47,16 @@ function getTregClient() {
   })
 }
 
+function getInstagramNativeConfig() {
+  const env = getServerEnv()
+  return createInstagramNativeConfig({
+    appId: env.META_INSTAGRAM_APP_ID,
+    appSecret: env.META_INSTAGRAM_APP_SECRET,
+    appUrl: env.BETTER_AUTH_URL,
+    encryptionSecret: env.BETTER_AUTH_SECRET,
+  })
+}
+
 async function withSocialErrors<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
@@ -59,6 +72,7 @@ async function withSocialErrors<T>(run: () => Promise<T>): Promise<T> {
 
 export type WorkspaceConnectionsState = {
   configured: boolean
+  configuredChannels: Record<SocialChannel, boolean>
   connections: Array<SocialConnection>
 }
 
@@ -66,11 +80,22 @@ export const listSocialConnections = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
   .handler(async ({ context }): Promise<WorkspaceConnectionsState> => {
     const treg = getTregClient()
+    const instagramNative = getInstagramNativeConfig()
     const rows = await connections.listWorkspaceConnections(
       context.db,
       context.workspace.id,
     )
-    return { configured: treg !== null, connections: rows }
+    const configuredChannels = Object.fromEntries(
+      SOCIAL_CHANNELS.map((channel) => [
+        channel,
+        channel === 'instagram' ? instagramNative !== null || treg !== null : treg !== null,
+      ]),
+    ) as Record<SocialChannel, boolean>
+    return {
+      configured: Object.values(configuredChannels).some(Boolean),
+      configuredChannels,
+      connections: rows,
+    }
   })
 
 export const syncSocialConnections = createServerFn({ method: 'POST' })
@@ -82,6 +107,8 @@ export const syncSocialConnections = createServerFn({ method: 'POST' })
           context.db,
           getTregClient(),
           context.workspace.id,
+          new Date(),
+          getInstagramNativeConfig(),
         ),
       ),
   )
@@ -92,12 +119,18 @@ export const startSocialConnection = createServerFn({ method: 'POST' })
   .handler(
     ({ context, data }): Promise<StartedChannelConnection> =>
       withSocialErrors(() =>
-        connections.startChannelConnection(context.db, getTregClient(), {
-          organizationId: context.workspace.id,
-          userId: context.user.id,
-          channel: data.channel,
-          capability: data.capability,
-        }),
+        connections.startChannelConnection(
+          context.db,
+          getTregClient(),
+          {
+            organizationId: context.workspace.id,
+            userId: context.user.id,
+            channel: data.channel,
+            capability: data.capability,
+          },
+          new Date(),
+          getInstagramNativeConfig(),
+        ),
       ),
   )
 
@@ -180,6 +213,7 @@ export const publishContentItem = createServerFn({ method: 'POST' })
           db: context.db,
           bucket: getMediaBucket(),
           treg: getTregClient(),
+          instagramNative: getInstagramNativeConfig(),
         },
         {
           organizationId: context.workspace.id,
@@ -204,6 +238,7 @@ export const pollPublishJob = createServerFn({ method: 'POST' })
           db: context.db,
           bucket: getMediaBucket(),
           treg: getTregClient(),
+          instagramNative: getInstagramNativeConfig(),
         },
         context.workspace.id,
         data.jobId,

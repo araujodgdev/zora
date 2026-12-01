@@ -37,7 +37,7 @@ export function supportsRemoteDelete(channel: Channel): boolean {
  * (`https://treg.to`); adding `'native'` later lets any channel migrate to a
  * first-party OAuth app without changing the DB contract or UI.
  */
-export const SOCIAL_PROVIDERS = ['treg'] as const
+export const SOCIAL_PROVIDERS = ['treg', 'native'] as const
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number]
 
 export const SOCIAL_CONNECTION_STATUSES = [

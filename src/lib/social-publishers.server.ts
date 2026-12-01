@@ -38,6 +38,8 @@ export type PublishContext = {
   connection: SocialConnection
   options: SocialPublishOptions
   readAssetBytes: (asset: ContentAsset) => Promise<Uint8Array>
+  /** Optional signed public URL provider (used by native Instagram API). */
+  getPublicAssetUrl?: (asset: ContentAsset) => Promise<string>
   treg: TregClient
   rawFetch: typeof fetch
   now: Date
@@ -638,16 +640,17 @@ const instagramPublisher: SocialPublisher = {
         const asset = items[i]!
         const isVideo = assetKind(asset.contentType) === 'video'
         if (isVideo) hasVideo = true
-        const bytes = await ctx.readAssetBytes(asset)
-        const hosted = await ctx.treg.uploadHostedMedia(ctx.organizationId, {
-          body: bytes,
-          contentType: asset.contentType,
-        })
+        const mediaUrl = ctx.getPublicAssetUrl
+          ? await ctx.getPublicAssetUrl(asset)
+          : (
+              await ctx.treg.uploadHostedMedia(ctx.organizationId, {
+                body: await ctx.readAssetBytes(asset),
+                contentType: asset.contentType,
+              })
+            ).url
         const query: Record<string, string | boolean> = {
           is_carousel_item: true,
-          ...(isVideo
-            ? { video_url: hosted.url, media_type: 'VIDEO' }
-            : { image_url: hosted.url }),
+          ...(isVideo ? { video_url: mediaUrl, media_type: 'VIDEO' } : { image_url: mediaUrl }),
         }
         const child = await ctx.treg.callTool({
           organizationId: ctx.organizationId,
@@ -724,15 +727,18 @@ const instagramPublisher: SocialPublisher = {
     }
 
     const isVideo = assetKind(asset.contentType) === 'video'
-    const bytes = await ctx.readAssetBytes(asset)
-    const hosted = await ctx.treg.uploadHostedMedia(ctx.organizationId, {
-      body: bytes,
-      contentType: asset.contentType,
-    })
+    const mediaUrl = ctx.getPublicAssetUrl
+      ? await ctx.getPublicAssetUrl(asset)
+      : (
+          await ctx.treg.uploadHostedMedia(ctx.organizationId, {
+            body: await ctx.readAssetBytes(asset),
+            contentType: asset.contentType,
+          })
+        ).url
 
     const query: Record<string, string> = isVideo
-      ? { video_url: hosted.url }
-      : { image_url: hosted.url }
+      ? { video_url: mediaUrl }
+      : { image_url: mediaUrl }
 
     if (ctx.item.format === 'story') {
       query.media_type = 'STORIES'

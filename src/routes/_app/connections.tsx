@@ -118,7 +118,7 @@ function ConnectionsPage() {
           <ChannelConnectionCard
             key={channel}
             channel={channel}
-            configured={data.configured}
+            configured={data.configuredChannels[channel]}
             connection={byChannel.get(channel) ?? null}
           />
         ))}

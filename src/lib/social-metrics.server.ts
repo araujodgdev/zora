@@ -29,6 +29,8 @@ import { isSocialChannel } from './social'
 import type { SocialChannel, SocialConnection } from './social'
 import { getWorkspaceConnection, listWorkspaceConnections } from './social-connections.server'
 import { LINKEDIN_API_VERSION } from './social-publishers.server'
+import { createNativeInstagramClient } from './instagram-native.server'
+import type { InstagramNativeConfig } from './instagram-native.server'
 import { SocialPublishingError, TregApiError } from './treg.server'
 import type { TregClient } from './treg.server'
 
@@ -88,8 +90,22 @@ export type SocialPostImporter = (ctx: PostImportContext) => Promise<PostImportO
 export type SocialMetricsDeps = {
   db: Database
   treg: TregClient | null
+  instagramNative?: InstagramNativeConfig | null
   fetchers?: Partial<Record<SocialChannel, SocialMetricsFetcher>>
   importers?: Partial<Record<SocialChannel, SocialPostImporter>>
+}
+
+function resolveMetricsClient(
+  deps: SocialMetricsDeps,
+  connection: SocialConnection,
+  now: Date,
+): TregClient | null {
+  if (connection.channel === 'instagram' && connection.provider === 'native') {
+    return deps.instagramNative
+      ? createNativeInstagramClient(deps.db, deps.instagramNative, connection.id, now)
+      : null
+  }
+  return deps.treg
 }
 
 export type ImportRecentPostsResult = {
@@ -905,7 +921,7 @@ export async function importRecentSocialPosts(
   input: { organizationId: string; channel?: SocialChannel; limitPerChannel?: number },
   now: Date = new Date(),
 ): Promise<ImportRecentPostsResult> {
-  if (!deps.treg) {
+  if (!deps.treg && !deps.instagramNative) {
     return { imported: 0, importedItemIds: [], importedWithSnapshotIds: [], warnings: [] }
   }
 
@@ -929,11 +945,13 @@ export async function importRecentSocialPosts(
     const importer =
       deps.importers?.[connection.channel] ?? SOCIAL_POST_IMPORTERS[connection.channel]
     if (!importer) continue
+    const client = resolveMetricsClient(deps, connection, now)
+    if (!client) continue
 
     const outcome = await importer({
       organizationId: input.organizationId,
       connection,
-      treg: deps.treg,
+      treg: client,
       limit,
     })
 
@@ -1095,7 +1113,7 @@ export async function syncItemSocialMetrics(
   input: { organizationId: string; itemId: string },
   now: Date = new Date(),
 ): Promise<SyncItemMetricsResult> {
-  if (!deps.treg) {
+  if (!deps.treg && !deps.instagramNative) {
     return {
       snapshot: null,
       supported: false,
@@ -1142,12 +1160,21 @@ export async function syncItemSocialMetrics(
     }
   }
 
+  const client = resolveMetricsClient(deps, connection, now)
+  if (!client) {
+    return {
+      snapshot: null,
+      supported: false,
+      warning: `A integração do ${CHANNEL_LABELS[job.channel]} não está configurada neste servidor.`,
+    }
+  }
+
   const fetcher = deps.fetchers?.[job.channel] ?? SOCIAL_METRICS_FETCHERS[job.channel]
   const outcome = await fetcher({
     organizationId: input.organizationId,
     remotePostId: job.remotePostId,
     connection,
-    treg: deps.treg,
+    treg: client,
   })
 
   if (!outcome.ok) {
@@ -1192,7 +1219,7 @@ export async function syncWorkspaceSocialMetrics(
   input: { organizationId: string; limit?: number },
   now: Date = new Date(),
 ): Promise<SyncWorkspaceMetricsResult> {
-  if (!deps.treg) {
+  if (!deps.treg && !deps.instagramNative) {
     return {
       checked: 0,
       updated: 0,
@@ -1288,7 +1315,7 @@ export async function runScheduledMetricsSync(
   now: Date = new Date(),
   batchLimit: number = 8,
 ): Promise<{ checked: number; updated: number; skipped: number }> {
-  if (!deps.treg) return { checked: 0, updated: 0, skipped: 0 }
+  if (!deps.treg && !deps.instagramNative) return { checked: 0, updated: 0, skipped: 0 }
 
   const cutoff = new Date(now.getTime() - MAX_POST_AGE_MS)
   const candidates = await deps.db

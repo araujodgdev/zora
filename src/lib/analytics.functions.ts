@@ -16,6 +16,7 @@ import * as analyticsServer from './analytics.server'
 import { authMiddleware } from './auth-middleware'
 import { contentItemIdSchema } from './content'
 import { getServerEnv } from './env.server'
+import { createInstagramNativeConfig } from './instagram-native.server'
 import * as socialMetrics from './social-metrics.server'
 import { createTregClient } from './treg.server'
 
@@ -24,6 +25,16 @@ function getTregClient() {
   return createTregClient({
     token: env.TREG_TOKEN,
     baseUrl: env.TREG_BASE_URL,
+  })
+}
+
+function getInstagramNativeConfig() {
+  const env = getServerEnv()
+  return createInstagramNativeConfig({
+    appId: env.META_INSTAGRAM_APP_ID,
+    appSecret: env.META_INSTAGRAM_APP_SECRET,
+    appUrl: env.BETTER_AUTH_URL,
+    encryptionSecret: env.BETTER_AUTH_SECRET,
   })
 }
 
@@ -53,7 +64,11 @@ export const syncWorkspaceMetricsFn = createServerFn({ method: 'POST' })
   .handler(
     ({ context }): Promise<SyncWorkspaceMetricsResult> =>
       socialMetrics.syncWorkspaceSocialMetrics(
-        { db: context.db, treg: getTregClient() },
+        {
+          db: context.db,
+          treg: getTregClient(),
+          instagramNative: getInstagramNativeConfig(),
+        },
         { organizationId: context.workspace.id },
       ),
   )
@@ -64,7 +79,11 @@ export const syncItemMetricsFn = createServerFn({ method: 'POST' })
   .handler(
     ({ context, data }): Promise<SyncItemMetricsResult> =>
       socialMetrics.syncItemSocialMetrics(
-        { db: context.db, treg: getTregClient() },
+        {
+          db: context.db,
+          treg: getTregClient(),
+          instagramNative: getInstagramNativeConfig(),
+        },
         { organizationId: context.workspace.id, itemId: data.id },
       ),
   )

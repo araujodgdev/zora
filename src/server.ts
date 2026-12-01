@@ -7,6 +7,7 @@ import { env as bindings } from 'cloudflare:workers'
 import { createDb } from './db/client.server'
 import { isAssistantPath } from './lib/assistant.server'
 import { routeAssistantRequest } from './lib/assistant-agent.server'
+import { createInstagramNativeConfig } from './lib/instagram-native.server'
 import {
   cronErrorAlertEmail,
   parseAlertRecipients,
@@ -34,9 +35,12 @@ type ExecutionContext = {
 }
 
 type CronEnv = {
+  BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
   TREG_TOKEN?: string
   TREG_BASE_URL?: string
+  META_INSTAGRAM_APP_ID?: string
+  META_INSTAGRAM_APP_SECRET?: string
   OPS_ALERT_EMAIL?: string
 }
 
@@ -55,14 +59,30 @@ export default {
         const appUrl = workerEnv?.BETTER_AUTH_URL?.trim() || process.env.BETTER_AUTH_URL?.trim()
         const token = workerEnv?.TREG_TOKEN?.trim() || process.env.TREG_TOKEN?.trim()
         const baseUrl = workerEnv?.TREG_BASE_URL?.trim() || process.env.TREG_BASE_URL?.trim()
+        const authSecret =
+          workerEnv?.BETTER_AUTH_SECRET?.trim() || process.env.BETTER_AUTH_SECRET?.trim()
         const treg = createTregClient({ token, baseUrl })
-        if (!treg) return
+        const instagramNative =
+          appUrl && authSecret
+            ? createInstagramNativeConfig({
+                appId:
+                  workerEnv?.META_INSTAGRAM_APP_ID?.trim() ||
+                  process.env.META_INSTAGRAM_APP_ID?.trim(),
+                appSecret:
+                  workerEnv?.META_INSTAGRAM_APP_SECRET?.trim() ||
+                  process.env.META_INSTAGRAM_APP_SECRET?.trim(),
+                appUrl,
+                encryptionSecret: authSecret,
+              })
+            : null
+        if (!treg && !instagramNative) return
 
         const db = createDb(bindings.DB)
         const summary = await runScheduledPublishes({
           db,
           bucket: bindings.MEDIA,
           treg,
+          instagramNative,
         })
         if (summary.dispatched > 0 || summary.polled > 0) {
           console.log('[cron] social publishes:', JSON.stringify(summary))
@@ -94,7 +114,10 @@ export default {
         const scheduledDate = new Date(controller.scheduledTime)
         if (scheduledDate.getUTCMinutes() % 15 === 0) {
           try {
-            const metricsSummary = await runScheduledMetricsSync({ db, treg }, scheduledDate)
+            const metricsSummary = await runScheduledMetricsSync(
+              { db, treg, instagramNative },
+              scheduledDate,
+            )
             if (metricsSummary.checked > 0) {
               console.log('[cron] social metrics:', JSON.stringify(metricsSummary))
             }

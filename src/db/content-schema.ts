@@ -332,6 +332,22 @@ export const socialConnection = sqliteTable(
 )
 
 /**
+ * Encrypted OAuth credentials for first-party (`provider = 'native'`) social
+ * connections (e.g. Meta Instagram API with Instagram Login). Stored in its
+ * own table so connection rows can be selected and serialized without ever
+ * touching token ciphertext.
+ */
+export const socialOauthToken = sqliteTable('social_oauth_token', {
+  connectionId: text('connection_id')
+    .primaryKey()
+    .references(() => socialConnection.id, { onDelete: 'cascade' }),
+  accessTokenEncrypted: text('access_token_encrypted').notNull(),
+  expiresAt: instant('expires_at'),
+  scopes: text('scopes', { mode: 'json' }).$type<Array<string>>().notNull().default([]),
+  updatedAt: instant('updated_at').notNull().default(now),
+})
+
+/**
  * One publication attempt for a content item (manual, scheduled by the Cron
  * Trigger, or triggered via MCP). Long-running video publishes persist their
  * remote handle in `providerState` with `status = 'processing'` and finish on

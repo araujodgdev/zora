@@ -28,6 +28,11 @@ import type {
 import { getWorkspaceConnection } from './social-connections.server'
 import { SOCIAL_PUBLISHERS } from './social-publishers.server'
 import type { PublishContext, PublishStepResult, SocialPublisher } from './social-publishers.server'
+import {
+  createNativeInstagramClient,
+  signPublicMediaUrl,
+} from './instagram-native.server'
+import type { InstagramNativeConfig } from './instagram-native.server'
 import { SocialPublishingError, TregApiError, requireTregClient } from './treg.server'
 import type { TregClient } from './treg.server'
 
@@ -39,8 +44,39 @@ export type SocialPublishDeps = {
   db: Database
   bucket: MediaBucket
   treg: TregClient | null
+  instagramNative?: InstagramNativeConfig | null
   rawFetch?: typeof fetch
   publishers?: Record<SocialChannel, SocialPublisher>
+}
+
+function resolvePublishClient(
+  deps: SocialPublishDeps,
+  connection: SocialConnection,
+  now: Date,
+): {
+  treg: TregClient
+  getPublicAssetUrl?: PublishContext['getPublicAssetUrl']
+} {
+  if (connection.channel === 'instagram' && connection.provider === 'native') {
+    if (!deps.instagramNative) {
+      throw new SocialPublishingError(
+        'A integração nativa do Instagram não está configurada neste servidor.',
+      )
+    }
+    const config = deps.instagramNative
+    return {
+      treg: createNativeInstagramClient(deps.db, config, connection.id, now),
+      getPublicAssetUrl: (asset) =>
+        signPublicMediaUrl({
+          appUrl: config.appUrl,
+          secret: config.encryptionSecret,
+          organizationId: connection.organizationId,
+          assetId: asset.id,
+          now,
+        }),
+    }
+  }
+  return { treg: requireTregClient(deps.treg) }
 }
 
 type JobRow = typeof socialPublishJob.$inferSelect
@@ -192,7 +228,7 @@ async function executeJobStart(
   connection: SocialConnection,
   now: Date,
 ): Promise<{ job: SocialPublishJob; item: ContentItem | null }> {
-  const treg = requireTregClient(deps.treg)
+  const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)
   const assets = await listContentAssets(deps.db, job.organizationId, item.id)
   const publisher = (deps.publishers ?? SOCIAL_PUBLISHERS)[job.channel]
 
@@ -204,6 +240,7 @@ async function executeJobStart(
     connection,
     options: job.options,
     readAssetBytes: (asset) => readAssetFromBucket(deps.bucket, item.id, asset.id),
+    getPublicAssetUrl,
     treg,
     rawFetch: deps.rawFetch ?? globalThis.fetch,
     now,
@@ -241,7 +278,9 @@ export async function publishContentItemNow(
   },
   now: Date = new Date(),
 ): Promise<PublishNowResult | null> {
-  requireTregClient(deps.treg)
+  if (!deps.treg && !deps.instagramNative) {
+    requireTregClient(deps.treg)
+  }
 
   const item = await getContentItem(deps.db, input.organizationId, input.itemId)
   if (!item) return null
@@ -256,6 +295,9 @@ export async function publishContentItemNow(
       'Nenhuma conta conectada para este canal neste workspace. Conecte uma conta em Conexões primeiro.',
     )
   }
+
+  // Validate the required provider client before creating a job row.
+  resolvePublishClient(deps, connection, now)
 
   const [inFlight] = await deps.db
     .select({ id: socialPublishJob.id })
@@ -335,7 +377,6 @@ async function advanceProcessingJob(
   job: JobRow,
   now: Date,
 ): Promise<PublishNowResult> {
-  const treg = requireTregClient(deps.treg)
   const ageMs = now.getTime() - job.createdAt.getTime()
   if (job.attempts >= MAX_POLL_ATTEMPTS || ageMs > MAX_PROCESSING_AGE_MS) {
     const failed = await markJobFailed(
@@ -386,6 +427,7 @@ async function advanceProcessingJob(
     return { job: toPublishJob(job), item: null }
   }
 
+  const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)
   const assets = await listContentAssets(deps.db, job.organizationId, item.id)
   const ctx: PublishContext = {
     organizationId: job.organizationId,
@@ -395,6 +437,7 @@ async function advanceProcessingJob(
     connection,
     options: job.options,
     readAssetBytes: (asset) => readAssetFromBucket(deps.bucket, item.id, asset.id),
+    getPublicAssetUrl,
     treg,
     rawFetch: deps.rawFetch ?? globalThis.fetch,
     now,
@@ -497,7 +540,7 @@ export async function runScheduledPublishes(
     failed: 0,
     failures: [],
   }
-  if (!deps.treg) return summary
+  if (!deps.treg && !deps.instagramNative) return summary
 
   // 1. Advance in-flight async jobs whose poll time has arrived.
   const duePolls = await deps.db

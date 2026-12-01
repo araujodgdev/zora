@@ -17,6 +17,11 @@ import type {
   SocialResourceOption,
 } from './social'
 import {
+  buildInstagramAuthorizeUrl,
+  getValidInstagramAccessToken,
+} from './instagram-native.server'
+import type { InstagramNativeConfig } from './instagram-native.server'
+import {
   SocialPublishingError,
   TregApiError,
   requireTregClient,
@@ -106,11 +111,68 @@ export async function startChannelConnection(
     capability?: string
   },
   now: Date = new Date(),
+  instagramNative?: InstagramNativeConfig | null,
 ): Promise<StartedChannelConnection> {
-  const client = requireTregClient(treg)
   const existing = await findConnectionRow(db, input.organizationId, input.channel)
   const toolName =
     existing?.externalToolName ?? buildTregConnectionName(input.organizationId, input.channel)
+
+  if (input.channel === 'instagram' && instagramNative) {
+    const state = crypto.randomUUID()
+    const consentUrl = buildInstagramAuthorizeUrl(instagramNative, state)
+    const meta: SocialConnectionMeta = {
+      ...(existing?.accountMeta ?? {}),
+      connectGuidance:
+        'Use uma conta Profissional (Business ou Creator) do Instagram para autorizar a publicação.',
+      lastError: null,
+    }
+
+    let saved: ConnectionRow
+    if (existing) {
+      const [updated] = await db
+        .update(socialConnection)
+        .set({
+          provider: 'native',
+          status: 'pending',
+          pendingState: state,
+          accountMeta: meta,
+          connectedById: input.userId,
+          updatedAt: now,
+        })
+        .where(eq(socialConnection.id, existing.id))
+        .returning()
+      saved = updated!
+    } else {
+      const [inserted] = await db
+        .insert(socialConnection)
+        .values({
+          organizationId: input.organizationId,
+          channel: input.channel,
+          provider: 'native',
+          externalSecretId: null,
+          externalToolName: toolName,
+          status: 'pending',
+          pendingState: state,
+          accountId: null,
+          accountName: null,
+          accountMeta: meta,
+          connectedById: input.userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+      saved = inserted!
+    }
+
+    return {
+      connection: toConnection(saved),
+      consentUrl,
+      state,
+      connectGuidance: meta.connectGuidance ?? null,
+    }
+  }
+
+  const client = requireTregClient(treg)
   const capability = input.capability ?? SOCIAL_CHANNEL_INFO[input.channel].defaultCapability
 
   const started = await client.startOAuth({
@@ -221,9 +283,14 @@ export async function pollChannelConnection(
   channel: SocialChannel,
   now: Date = new Date(),
 ): Promise<PolledChannelConnection | null> {
-  const client = requireTregClient(treg)
   const existing = await findConnectionRow(db, organizationId, channel)
   if (!existing) return null
+
+  if (existing.provider === 'native') {
+    return { done: existing.status !== 'pending', connection: toConnection(existing) }
+  }
+
+  const client = requireTregClient(treg)
 
   if (existing.status !== 'pending' || !existing.pendingState) {
     return { done: true, connection: toConnection(existing) }
@@ -355,8 +422,8 @@ export async function syncWorkspaceConnections(
   treg: TregClient | null,
   organizationId: string,
   now: Date = new Date(),
+  instagramNative?: InstagramNativeConfig | null,
 ): Promise<Array<SocialConnection>> {
-  const client = requireTregClient(treg)
   const rows = await db
     .select()
     .from(socialConnection)
@@ -364,12 +431,48 @@ export async function syncWorkspaceConnections(
     .orderBy(asc(socialConnection.channel))
   if (rows.length === 0) return []
 
-  const summaries = await client.listConnections(organizationId)
+  const hasTregRows = rows.some((row) => row.provider === 'treg' && row.status !== 'pending')
+  const summaries = hasTregRows ? await requireTregClient(treg).listConnections(organizationId) : []
   const synced: Array<SocialConnection> = []
 
   for (const row of rows) {
     if (row.status === 'pending') {
       synced.push(toConnection(row))
+      continue
+    }
+    if (row.provider === 'native') {
+      if (row.channel === 'instagram' && instagramNative) {
+        try {
+          await getValidInstagramAccessToken(db, instagramNative, row.id, now)
+          const [updated] = await db
+            .update(socialConnection)
+            .set({
+              status: 'connected',
+              accountMeta: { ...row.accountMeta, health: 'ok', lastError: null },
+              updatedAt: now,
+            })
+            .where(eq(socialConnection.id, row.id))
+            .returning()
+          synced.push(toConnection(updated!))
+        } catch (error) {
+          const message =
+            error instanceof Error && error.message
+              ? error.message
+              : 'A autorização do Instagram expirou. Reconecte a conta.'
+          const [updated] = await db
+            .update(socialConnection)
+            .set({
+              status: 'error',
+              accountMeta: { ...row.accountMeta, health: 'expired', lastError: message },
+              updatedAt: now,
+            })
+            .where(eq(socialConnection.id, row.id))
+            .returning()
+          synced.push(toConnection(updated!))
+        }
+      } else {
+        synced.push(toConnection(row))
+      }
       continue
     }
     const summary = findMatchingSummary(summaries, row.externalSecretId, row.externalToolName)

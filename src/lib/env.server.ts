@@ -28,14 +28,19 @@ const serverEnvSchema = z.object({
     .optional()
     .transform((value) => value?.trim() || undefined)
     .pipe(z.url({ protocol: /^https?$/ }).optional()),
-  // Social publishing via treg.to (optional: without a token, social
-  // connections and publishing stay disabled with a clear message).
+  // Social publishing via treg.to (optional: without a token, treg-backed
+  // channels stay disabled with a clear message).
   TREG_TOKEN: optionalSecret,
   TREG_BASE_URL: z
     .string()
     .optional()
     .transform((value) => value?.trim() || undefined)
     .pipe(z.url({ protocol: /^https?$/ }).optional()),
+  // First-party Instagram API with Instagram Login (Meta App Dashboard).
+  // When both are set, Instagram connects, publishes and syncs metrics directly
+  // against graph.instagram.com without treg.to.
+  META_INSTAGRAM_APP_ID: optionalSecret,
+  META_INSTAGRAM_APP_SECRET: optionalSecret,
   // Claude, for the in-app assistant (optional: without it the assistant
   // answers that it is not configured).
   ANTHROPIC_API_KEY: optionalSecret,
