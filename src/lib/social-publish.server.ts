@@ -35,6 +35,8 @@ import {
 import type { InstagramNativeConfig } from './instagram-native.server'
 import { SocialPublishingError, TregApiError, requireTregClient } from './treg.server'
 import type { TregClient } from './treg.server'
+import { pollZernioPost, publishViaZernio } from './zernio.server'
+import type { ZernioClient } from './zernio.server'
 
 const MAX_POLL_ATTEMPTS = 40
 const MAX_PROCESSING_AGE_MS = 20 * 60 * 1000
@@ -45,6 +47,7 @@ export type SocialPublishDeps = {
   bucket: MediaBucket
   treg: TregClient | null
   instagramNative?: InstagramNativeConfig | null
+  zernio?: ZernioClient | null
   rawFetch?: typeof fetch
   publishers?: Record<SocialChannel, SocialPublisher>
 }
@@ -228,8 +231,40 @@ async function executeJobStart(
   connection: SocialConnection,
   now: Date,
 ): Promise<{ job: SocialPublishJob; item: ContentItem | null }> {
-  const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)
   const assets = await listContentAssets(deps.db, job.organizationId, item.id)
+
+  if (connection.provider === 'zernio') {
+    if (!deps.zernio) {
+      const failed = await markJobFailed(
+        deps.db,
+        job.id,
+        'A integração Zernio não está configurada neste servidor.',
+        now,
+      )
+      return { job: failed, item: null }
+    }
+    const ctx: PublishContext = {
+      organizationId: job.organizationId,
+      jobId: job.id,
+      item,
+      assets,
+      connection,
+      options: job.options,
+      readAssetBytes: (asset) => readAssetFromBucket(deps.bucket, item.id, asset.id),
+      treg: null as unknown as TregClient,
+      rawFetch: deps.rawFetch ?? globalThis.fetch,
+      now,
+    }
+    try {
+      const result = await publishViaZernio(deps.zernio, ctx)
+      return await markJobResult(deps.db, job, result, now)
+    } catch (error) {
+      const failed = await markJobFailed(deps.db, job.id, readableError(error), now)
+      return { job: failed, item: null }
+    }
+  }
+
+  const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)
   const publisher = (deps.publishers ?? SOCIAL_PUBLISHERS)[job.channel]
 
   const ctx: PublishContext = {
@@ -278,7 +313,7 @@ export async function publishContentItemNow(
   },
   now: Date = new Date(),
 ): Promise<PublishNowResult | null> {
-  if (!deps.treg && !deps.instagramNative) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
     requireTregClient(deps.treg)
   }
 
@@ -297,7 +332,13 @@ export async function publishContentItemNow(
   }
 
   // Validate the required provider client before creating a job row.
-  resolvePublishClient(deps, connection, now)
+  if (connection.provider === 'zernio') {
+    if (!deps.zernio) {
+      throw new SocialPublishingError('A integração Zernio não está configurada neste servidor.')
+    }
+  } else {
+    resolvePublishClient(deps, connection, now)
+  }
 
   const [inFlight] = await deps.db
     .select({ id: socialPublishJob.id })
@@ -427,6 +468,25 @@ async function advanceProcessingJob(
     return { job: toPublishJob(job), item: null }
   }
 
+  if (connection.provider === 'zernio') {
+    if (!deps.zernio) {
+      const failed = await markJobFailed(
+        deps.db,
+        claimed.id,
+        'A integração Zernio não está configurada neste servidor.',
+        now,
+      )
+      return { job: failed, item: null }
+    }
+    try {
+      const result = await pollZernioPost(deps.zernio, job.channel, claimed.providerState)
+      return await markJobResult(deps.db, claimed, result, now)
+    } catch (error) {
+      const failed = await markJobFailed(deps.db, claimed.id, readableError(error), now)
+      return { job: failed, item: null }
+    }
+  }
+
   const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)
   const assets = await listContentAssets(deps.db, job.organizationId, item.id)
   const ctx: PublishContext = {
@@ -540,7 +600,7 @@ export async function runScheduledPublishes(
     failed: 0,
     failures: [],
   }
-  if (!deps.treg && !deps.instagramNative) return summary
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) return summary
 
   // 1. Advance in-flight async jobs whose poll time has arrived.
   const duePolls = await deps.db

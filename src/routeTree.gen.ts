@@ -52,6 +52,7 @@ import { Route as ApiPhotoEditsEditIdSettingsRouteImport } from './routes/api/ph
 import { Route as ApiPhotoEditsEditIdVersionsRouteImport } from './routes/api/photo-edits/$editId/versions'
 import { Route as ApiSocialInstagramCallbackRouteImport } from './routes/api/social/instagram/callback'
 import { Route as ApiSocialInstagramDataDeletionRouteImport } from './routes/api/social/instagram/data-deletion'
+import { Route as ApiSocialZernioCallbackRouteImport } from './routes/api/social/zernio/callback'
 import { Route as AppContentItemIdDesignsDesignIdRouteImport } from './routes/_app/content/$itemId_.designs.$designId'
 import { Route as AppContentItemIdPhotosEditIdRouteImport } from './routes/_app/content/$itemId_.photos.$editId'
 
@@ -280,6 +281,11 @@ const ApiSocialInstagramDataDeletionRoute =
     path: '/api/social/instagram/data-deletion',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiSocialZernioCallbackRoute = ApiSocialZernioCallbackRouteImport.update({
+  id: '/api/social/zernio/callback',
+  path: '/api/social/zernio/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppContentItemIdDesignsDesignIdRoute =
   AppContentItemIdDesignsDesignIdRouteImport.update({
     id: '/content/$itemId_/designs/$designId',
@@ -334,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
+  '/api/social/zernio/callback': typeof ApiSocialZernioCallbackRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -380,6 +387,7 @@ export interface FileRoutesByTo {
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
+  '/api/social/zernio/callback': typeof ApiSocialZernioCallbackRoute
   '/api/designs/$designId': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId': typeof ApiPhotoEditsEditIdIndexRoute
   '/content/$itemId/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -428,6 +436,7 @@ export interface FileRoutesById {
   '/api/photo-edits/$editId/versions': typeof ApiPhotoEditsEditIdVersionsRoute
   '/api/social/instagram/callback': typeof ApiSocialInstagramCallbackRoute
   '/api/social/instagram/data-deletion': typeof ApiSocialInstagramDataDeletionRoute
+  '/api/social/zernio/callback': typeof ApiSocialZernioCallbackRoute
   '/api/designs/$designId/': typeof ApiDesignsDesignIdIndexRoute
   '/api/photo-edits/$editId/': typeof ApiPhotoEditsEditIdIndexRoute
   '/_app/content/$itemId_/designs/$designId': typeof AppContentItemIdDesignsDesignIdRoute
@@ -476,6 +485,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
     | '/api/social/instagram/data-deletion'
+    | '/api/social/zernio/callback'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/content/$itemId/designs/$designId'
@@ -522,6 +532,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
     | '/api/social/instagram/data-deletion'
+    | '/api/social/zernio/callback'
     | '/api/designs/$designId'
     | '/api/photo-edits/$editId'
     | '/content/$itemId/designs/$designId'
@@ -569,6 +580,7 @@ export interface FileRouteTypes {
     | '/api/photo-edits/$editId/versions'
     | '/api/social/instagram/callback'
     | '/api/social/instagram/data-deletion'
+    | '/api/social/zernio/callback'
     | '/api/designs/$designId/'
     | '/api/photo-edits/$editId/'
     | '/_app/content/$itemId_/designs/$designId'
@@ -608,6 +620,7 @@ export interface RootRouteChildren {
   ApiPhotoEditsEditIdVersionsRoute: typeof ApiPhotoEditsEditIdVersionsRoute
   ApiSocialInstagramCallbackRoute: typeof ApiSocialInstagramCallbackRoute
   ApiSocialInstagramDataDeletionRoute: typeof ApiSocialInstagramDataDeletionRoute
+  ApiSocialZernioCallbackRoute: typeof ApiSocialZernioCallbackRoute
   ApiDesignsDesignIdIndexRoute: typeof ApiDesignsDesignIdIndexRoute
   ApiPhotoEditsEditIdIndexRoute: typeof ApiPhotoEditsEditIdIndexRoute
 }
@@ -915,6 +928,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSocialInstagramDataDeletionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/social/zernio/callback': {
+      id: '/api/social/zernio/callback'
+      path: '/api/social/zernio/callback'
+      fullPath: '/api/social/zernio/callback'
+      preLoaderRoute: typeof ApiSocialZernioCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/content/$itemId_/designs/$designId': {
       id: '/_app/content/$itemId_/designs/$designId'
       path: '/content/$itemId/designs/$designId'
@@ -995,6 +1015,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPhotoEditsEditIdVersionsRoute: ApiPhotoEditsEditIdVersionsRoute,
   ApiSocialInstagramCallbackRoute: ApiSocialInstagramCallbackRoute,
   ApiSocialInstagramDataDeletionRoute: ApiSocialInstagramDataDeletionRoute,
+  ApiSocialZernioCallbackRoute: ApiSocialZernioCallbackRoute,
   ApiDesignsDesignIdIndexRoute: ApiDesignsDesignIdIndexRoute,
   ApiPhotoEditsEditIdIndexRoute: ApiPhotoEditsEditIdIndexRoute,
 }

@@ -19,6 +19,7 @@ import { getServerEnv } from './env.server'
 import { createInstagramNativeConfig } from './instagram-native.server'
 import * as socialMetrics from './social-metrics.server'
 import { createTregClient } from './treg.server'
+import { createZernioClient } from './zernio.server'
 
 function getTregClient() {
   const env = getServerEnv()
@@ -35,6 +36,15 @@ function getInstagramNativeConfig() {
     appSecret: env.META_INSTAGRAM_APP_SECRET,
     appUrl: env.BETTER_AUTH_URL,
     encryptionSecret: env.BETTER_AUTH_SECRET,
+  })
+}
+
+function getZernioClient() {
+  const env = getServerEnv()
+  return createZernioClient({
+    apiKey: env.ZERNIO_API_KEY,
+    baseUrl: env.ZERNIO_BASE_URL,
+    appUrl: env.BETTER_AUTH_URL,
   })
 }
 
@@ -68,6 +78,7 @@ export const syncWorkspaceMetricsFn = createServerFn({ method: 'POST' })
           db: context.db,
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
+          zernio: getZernioClient(),
         },
         { organizationId: context.workspace.id },
       ),
@@ -83,6 +94,7 @@ export const syncItemMetricsFn = createServerFn({ method: 'POST' })
           db: context.db,
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
+          zernio: getZernioClient(),
         },
         { organizationId: context.workspace.id, itemId: data.id },
       ),

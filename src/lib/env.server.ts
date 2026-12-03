@@ -41,6 +41,22 @@ const serverEnvSchema = z.object({
   // against graph.instagram.com without treg.to.
   META_INSTAGRAM_APP_ID: optionalSecret,
   META_INSTAGRAM_APP_SECRET: optionalSecret,
+  // Zernio unified social publishing & analytics API (https://zernio.com).
+  // Acts as fallback while Meta App Review is pending, and supports all social
+  // channels when TREG_TOKEN is unset.
+  ZERNIO_API_KEY: optionalSecret,
+  ZERNIO_BASE_URL: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined)
+    .pipe(z.url({ protocol: /^https?$/ }).optional()),
+  // Optional override when both Meta native and Zernio are configured:
+  // set to "zernio" to force Zernio for Instagram until Meta verification completes.
+  INSTAGRAM_PROVIDER: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() || undefined)
+    .pipe(z.enum(['native', 'zernio', 'treg']).optional()),
   // Claude, for the in-app assistant (optional: without it the assistant
   // answers that it is not configured).
   ANTHROPIC_API_KEY: optionalSecret,

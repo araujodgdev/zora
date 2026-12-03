@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-acp-authenticate"
+description = "Enables the acp_authenticate command without any pre-configured scope."
+commands.allow = ["acp_authenticate"]
+
+[[permission]]
+identifier = "deny-acp-authenticate"
+description = "Denies the acp_authenticate command without any pre-configured scope."
+commands.deny = ["acp_authenticate"]

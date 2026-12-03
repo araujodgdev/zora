@@ -33,6 +33,8 @@ import { createNativeInstagramClient } from './instagram-native.server'
 import type { InstagramNativeConfig } from './instagram-native.server'
 import { SocialPublishingError, TregApiError } from './treg.server'
 import type { TregClient } from './treg.server'
+import { inferZernioFormat, toZernioPlatform } from './zernio.server'
+import type { ZernioClient } from './zernio.server'
 
 const MAX_POST_AGE_MS = 60 * 24 * 60 * 60 * 1000
 const RECENT_POST_AGE_MS = 14 * 24 * 60 * 60 * 1000
@@ -91,6 +93,7 @@ export type SocialMetricsDeps = {
   db: Database
   treg: TregClient | null
   instagramNative?: InstagramNativeConfig | null
+  zernio?: ZernioClient | null
   fetchers?: Partial<Record<SocialChannel, SocialMetricsFetcher>>
   importers?: Partial<Record<SocialChannel, SocialPostImporter>>
 }
@@ -921,7 +924,7 @@ export async function importRecentSocialPosts(
   input: { organizationId: string; channel?: SocialChannel; limitPerChannel?: number },
   now: Date = new Date(),
 ): Promise<ImportRecentPostsResult> {
-  if (!deps.treg && !deps.instagramNative) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
     return { imported: 0, importedItemIds: [], importedWithSnapshotIds: [], warnings: [] }
   }
 
@@ -942,18 +945,65 @@ export async function importRecentSocialPosts(
   const warningSet = new Set<string>()
 
   for (const connection of eligible) {
-    const importer =
-      deps.importers?.[connection.channel] ?? SOCIAL_POST_IMPORTERS[connection.channel]
-    if (!importer) continue
-    const client = resolveMetricsClient(deps, connection, now)
-    if (!client) continue
+    let outcome: PostImportOutcome
+    if (connection.provider === 'zernio') {
+      const profileId = connection.accountMeta.zernioProfileId
+      if (!deps.zernio || !profileId) continue
+      try {
+        const fromDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10)
+        const rows = await deps.zernio.getAnalytics({
+          profileId,
+          platform: toZernioPlatform(connection.channel),
+          fromDate,
+          limit,
+          page: 1,
+        })
+        outcome = {
+          ok: true,
+          posts: rows.map((row) => ({
+            remotePostId: row.latePostId ?? row.id,
+            publishedUrl: row.platformPostUrl,
+            title: buildImportedTitle(row.content ?? '', connection.channel),
+            body: row.content ?? '',
+            format: inferZernioFormat(connection.channel, row.mediaType),
+            publishedAt: row.publishedAt ? new Date(row.publishedAt) : now,
+            initialMetrics: {
+              views: row.views,
+              reach: row.reach,
+              likes: row.likes,
+              comments: row.comments,
+              shares: row.shares,
+              saves: row.saves,
+              clicks: row.clicks,
+              rawPayload: row.raw,
+            },
+          })),
+        }
+      } catch (error) {
+        outcome = {
+          ok: false,
+          warning:
+            error instanceof Error && error.message
+              ? error.message
+              : `Não foi possível importar posts do ${CHANNEL_LABELS[connection.channel]}.`,
+        }
+      }
+    } else {
+      const importer =
+        deps.importers?.[connection.channel] ?? SOCIAL_POST_IMPORTERS[connection.channel]
+      if (!importer) continue
+      const client = resolveMetricsClient(deps, connection, now)
+      if (!client) continue
 
-    const outcome = await importer({
-      organizationId: input.organizationId,
-      connection,
-      treg: client,
-      limit,
-    })
+      outcome = await importer({
+        organizationId: input.organizationId,
+        connection,
+        treg: client,
+        limit,
+      })
+    }
 
     if (!outcome.ok) {
       if (outcome.warning) warningSet.add(outcome.warning)
@@ -1113,7 +1163,7 @@ export async function syncItemSocialMetrics(
   input: { organizationId: string; itemId: string },
   now: Date = new Date(),
 ): Promise<SyncItemMetricsResult> {
-  if (!deps.treg && !deps.instagramNative) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
     return {
       snapshot: null,
       supported: false,
@@ -1160,22 +1210,83 @@ export async function syncItemSocialMetrics(
     }
   }
 
-  const client = resolveMetricsClient(deps, connection, now)
-  if (!client) {
-    return {
-      snapshot: null,
-      supported: false,
-      warning: `A integração do ${CHANNEL_LABELS[job.channel]} não está configurada neste servidor.`,
+  let outcome: MetricsFetchOutcome
+  if (connection.provider === 'zernio') {
+    const profileId = connection.accountMeta.zernioProfileId
+    if (!deps.zernio || !profileId) {
+      return {
+        snapshot: null,
+        supported: false,
+        warning: `A integração Zernio do ${CHANNEL_LABELS[job.channel]} não está configurada neste servidor.`,
+      }
     }
-  }
+    try {
+      const fromDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10)
+      const rows = await deps.zernio.getAnalytics({
+        profileId,
+        platform: toZernioPlatform(job.channel),
+        fromDate,
+        limit: 50,
+        page: 1,
+      })
+      const match = rows.find(
+        (row) =>
+          (job.providerState.zernioPostId && row.latePostId === job.providerState.zernioPostId) ||
+          row.latePostId === job.remotePostId ||
+          row.id === job.remotePostId ||
+          (job.publishedUrl && row.platformPostUrl === job.publishedUrl),
+      )
+      if (!match) {
+        outcome = {
+          ok: false,
+          supported: true,
+          warning: `As métricas deste post no ${CHANNEL_LABELS[job.channel]} ainda estão sendo processadas.`,
+        }
+      } else {
+        outcome = {
+          ok: true,
+          metrics: {
+            views: match.views,
+            reach: match.reach,
+            likes: match.likes,
+            comments: match.comments,
+            shares: match.shares,
+            saves: match.saves,
+            clicks: match.clicks,
+            rawPayload: match.raw,
+          },
+        }
+      }
+    } catch (error) {
+      outcome = {
+        ok: false,
+        supported: true,
+        warning:
+          error instanceof Error && error.message
+            ? error.message
+            : `Não foi possível coletar métricas do ${CHANNEL_LABELS[job.channel]}.`,
+      }
+    }
+  } else {
+    const client = resolveMetricsClient(deps, connection, now)
+    if (!client) {
+      return {
+        snapshot: null,
+        supported: false,
+        warning: `A integração do ${CHANNEL_LABELS[job.channel]} não está configurada neste servidor.`,
+      }
+    }
 
-  const fetcher = deps.fetchers?.[job.channel] ?? SOCIAL_METRICS_FETCHERS[job.channel]
-  const outcome = await fetcher({
-    organizationId: input.organizationId,
-    remotePostId: job.remotePostId,
-    connection,
-    treg: client,
-  })
+    const fetcher = deps.fetchers?.[job.channel] ?? SOCIAL_METRICS_FETCHERS[job.channel]
+    outcome = await fetcher({
+      organizationId: input.organizationId,
+      remotePostId: job.remotePostId,
+      connection,
+      treg: client,
+    })
+  }
 
   if (!outcome.ok) {
     if (outcome.deletedRemotely) {
@@ -1219,7 +1330,7 @@ export async function syncWorkspaceSocialMetrics(
   input: { organizationId: string; limit?: number },
   now: Date = new Date(),
 ): Promise<SyncWorkspaceMetricsResult> {
-  if (!deps.treg && !deps.instagramNative) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
     return {
       checked: 0,
       updated: 0,
@@ -1315,7 +1426,7 @@ export async function runScheduledMetricsSync(
   now: Date = new Date(),
   batchLimit: number = 8,
 ): Promise<{ checked: number; updated: number; skipped: number }> {
-  if (!deps.treg && !deps.instagramNative) return { checked: 0, updated: 0, skipped: 0 }
+  if (!deps.treg && !deps.instagramNative && !deps.zernio) return { checked: 0, updated: 0, skipped: 0 }
 
   const cutoff = new Date(now.getTime() - MAX_POST_AGE_MS)
   const candidates = await deps.db

@@ -27,6 +27,8 @@ import {
   requireTregClient,
 } from './treg.server'
 import type { TregClient, TregConnectionSummary } from './treg.server'
+import { toZernioPlatform } from './zernio.server'
+import type { ZernioClient } from './zernio.server'
 import { importRecentSocialPosts } from './social-metrics.server'
 
 type ConnectionRow = typeof socialConnection.$inferSelect
@@ -106,18 +108,99 @@ export async function startChannelConnection(
   treg: TregClient | null,
   input: {
     organizationId: string
+    workspaceName?: string
     userId: string
     channel: SocialChannel
     capability?: string
   },
   now: Date = new Date(),
   instagramNative?: InstagramNativeConfig | null,
+  zernio?: ZernioClient | null,
+  instagramProviderOverride?: 'native' | 'zernio' | 'treg',
 ): Promise<StartedChannelConnection> {
   const existing = await findConnectionRow(db, input.organizationId, input.channel)
   const toolName =
     existing?.externalToolName ?? buildTregConnectionName(input.organizationId, input.channel)
 
-  if (input.channel === 'instagram' && instagramNative) {
+  const useNativeInstagram =
+    input.channel === 'instagram' &&
+    Boolean(instagramNative) &&
+    instagramProviderOverride !== 'zernio' &&
+    instagramProviderOverride !== 'treg'
+
+  const useZernio =
+    Boolean(zernio) &&
+    !useNativeInstagram &&
+    (input.channel === 'instagram'
+      ? instagramProviderOverride === 'zernio' || (!instagramNative && instagramProviderOverride !== 'treg')
+      : !treg)
+
+  if (useZernio && zernio) {
+    const profileId =
+      existing?.accountMeta.zernioProfileId ??
+      (await zernio.ensureProfile(input.organizationId, input.workspaceName))
+    const state = crypto.randomUUID()
+    const { authUrl } = await zernio.getConnectUrl({
+      platform: toZernioPlatform(input.channel),
+      profileId,
+      state,
+    })
+    const meta: SocialConnectionMeta = {
+      ...(existing?.accountMeta ?? {}),
+      zernioProfileId: profileId,
+      connectGuidance:
+        input.channel === 'instagram'
+          ? 'Use uma conta Profissional (Business ou Creator) do Instagram para autorizar a publicação.'
+          : null,
+      lastError: null,
+    }
+
+    let saved: ConnectionRow
+    if (existing) {
+      const [updated] = await db
+        .update(socialConnection)
+        .set({
+          provider: 'zernio',
+          status: 'pending',
+          pendingState: state,
+          accountMeta: meta,
+          connectedById: input.userId,
+          updatedAt: now,
+        })
+        .where(eq(socialConnection.id, existing.id))
+        .returning()
+      saved = updated!
+    } else {
+      const [inserted] = await db
+        .insert(socialConnection)
+        .values({
+          organizationId: input.organizationId,
+          channel: input.channel,
+          provider: 'zernio',
+          externalSecretId: null,
+          externalToolName: toolName,
+          status: 'pending',
+          pendingState: state,
+          accountId: null,
+          accountName: null,
+          accountMeta: meta,
+          connectedById: input.userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+      saved = inserted!
+    }
+
+    return {
+      connection: toConnection(saved),
+      consentUrl: authUrl,
+      state,
+      connectGuidance: meta.connectGuidance ?? null,
+    }
+  }
+
+  if (useNativeInstagram && instagramNative) {
     const state = crypto.randomUUID()
     const consentUrl = buildInstagramAuthorizeUrl(instagramNative, state)
     const meta: SocialConnectionMeta = {
@@ -286,7 +369,7 @@ export async function pollChannelConnection(
   const existing = await findConnectionRow(db, organizationId, channel)
   if (!existing) return null
 
-  if (existing.provider === 'native') {
+  if (existing.provider === 'native' || existing.provider === 'zernio') {
     return { done: existing.status !== 'pending', connection: toConnection(existing) }
   }
 
@@ -423,6 +506,7 @@ export async function syncWorkspaceConnections(
   organizationId: string,
   now: Date = new Date(),
   instagramNative?: InstagramNativeConfig | null,
+  zernio?: ZernioClient | null,
 ): Promise<Array<SocialConnection>> {
   const rows = await db
     .select()
@@ -433,11 +517,47 @@ export async function syncWorkspaceConnections(
 
   const hasTregRows = rows.some((row) => row.provider === 'treg' && row.status !== 'pending')
   const summaries = hasTregRows ? await requireTregClient(treg).listConnections(organizationId) : []
+  const zernioHealthCache = new Map<string, Awaited<ReturnType<ZernioClient['getAccountsHealth']>>>()
   const synced: Array<SocialConnection> = []
 
   for (const row of rows) {
     if (row.status === 'pending') {
       synced.push(toConnection(row))
+      continue
+    }
+    if (row.provider === 'zernio') {
+      const profileId = row.accountMeta.zernioProfileId
+      if (zernio && profileId && row.accountId) {
+        try {
+          let healthList = zernioHealthCache.get(profileId)
+          if (!healthList) {
+            healthList = await zernio.getAccountsHealth(profileId)
+            zernioHealthCache.set(profileId, healthList)
+          }
+          const match = healthList.find((item) => item.accountId === row.accountId)
+          const unhealthy = !match || match.needsReconnect || !match.tokenValid || match.status === 'error'
+          const [updated] = await db
+            .update(socialConnection)
+            .set({
+              status: unhealthy ? 'error' : 'connected',
+              accountMeta: {
+                ...row.accountMeta,
+                health: match?.status ?? 'missing',
+                lastError: unhealthy
+                  ? (match?.issues[0] ?? 'A autorização expirou ou foi revogada. Reconecte a conta.')
+                  : null,
+              },
+              updatedAt: now,
+            })
+            .where(eq(socialConnection.id, row.id))
+            .returning()
+          synced.push(toConnection(updated!))
+        } catch {
+          synced.push(toConnection(row))
+        }
+      } else {
+        synced.push(toConnection(row))
+      }
       continue
     }
     if (row.provider === 'native') {
@@ -594,11 +714,18 @@ export async function disconnectChannel(
   treg: TregClient | null,
   organizationId: string,
   channel: SocialChannel,
+  zernio?: ZernioClient | null,
 ): Promise<boolean> {
   const existing = await findConnectionRow(db, organizationId, channel)
   if (!existing) return false
 
-  if (existing.externalSecretId !== null && treg) {
+  if (existing.provider === 'zernio' && existing.accountId && zernio) {
+    try {
+      await zernio.deleteAccount(existing.accountId)
+    } catch {
+      // Best-effort remote disconnect; always clear local state.
+    }
+  } else if (existing.externalSecretId !== null && treg) {
     try {
       await treg.revokeConnection(organizationId, existing.externalSecretId)
     } catch (error) {

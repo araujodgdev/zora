@@ -37,7 +37,7 @@ export function supportsRemoteDelete(channel: Channel): boolean {
  * (`https://treg.to`); adding `'native'` later lets any channel migrate to a
  * first-party OAuth app without changing the DB contract or UI.
  */
-export const SOCIAL_PROVIDERS = ['treg', 'native'] as const
+export const SOCIAL_PROVIDERS = ['treg', 'native', 'zernio'] as const
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number]
 
 export const SOCIAL_CONNECTION_STATUSES = [
@@ -163,6 +163,8 @@ export type SocialConnectionMeta = {
   expiresAt?: string | null
   connectGuidance?: string | null
   lastError?: string | null
+  /** Zernio customer profile ID (`_id`) for `provider = 'zernio'`. */
+  zernioProfileId?: string | null
 }
 
 /** A workspace's connected social account (metadata only — never holds tokens). */
@@ -231,6 +233,8 @@ export type SocialPublishProviderState = {
   costMicro?: number
   /** Informational note (e.g. TikTok inbox 24h reminder). */
   note?: string
+  /** Zernio post ID (`post._id`) while polling an async publish. */
+  zernioPostId?: string
 }
 
 /** One publication attempt (or in-flight async job) of a content item. */

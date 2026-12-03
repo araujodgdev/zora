@@ -38,6 +38,7 @@ import {
   TregNotConfiguredError,
   createTregClient,
 } from './treg.server'
+import { createZernioClient } from './zernio.server'
 
 function getTregClient() {
   const env = getServerEnv()
@@ -54,6 +55,15 @@ function getInstagramNativeConfig() {
     appSecret: env.META_INSTAGRAM_APP_SECRET,
     appUrl: env.BETTER_AUTH_URL,
     encryptionSecret: env.BETTER_AUTH_SECRET,
+  })
+}
+
+function getZernioClient() {
+  const env = getServerEnv()
+  return createZernioClient({
+    apiKey: env.ZERNIO_API_KEY,
+    baseUrl: env.ZERNIO_BASE_URL,
+    appUrl: env.BETTER_AUTH_URL,
   })
 }
 
@@ -81,6 +91,7 @@ export const listSocialConnections = createServerFn({ method: 'GET' })
   .handler(async ({ context }): Promise<WorkspaceConnectionsState> => {
     const treg = getTregClient()
     const instagramNative = getInstagramNativeConfig()
+    const zernio = getZernioClient()
     const rows = await connections.listWorkspaceConnections(
       context.db,
       context.workspace.id,
@@ -88,7 +99,9 @@ export const listSocialConnections = createServerFn({ method: 'GET' })
     const configuredChannels = Object.fromEntries(
       SOCIAL_CHANNELS.map((channel) => [
         channel,
-        channel === 'instagram' ? instagramNative !== null || treg !== null : treg !== null,
+        channel === 'instagram'
+          ? instagramNative !== null || zernio !== null || treg !== null
+          : zernio !== null || treg !== null,
       ]),
     ) as Record<SocialChannel, boolean>
     return {
@@ -109,6 +122,7 @@ export const syncSocialConnections = createServerFn({ method: 'POST' })
           context.workspace.id,
           new Date(),
           getInstagramNativeConfig(),
+          getZernioClient(),
         ),
       ),
   )
@@ -124,12 +138,15 @@ export const startSocialConnection = createServerFn({ method: 'POST' })
           getTregClient(),
           {
             organizationId: context.workspace.id,
+            workspaceName: context.workspace.name,
             userId: context.user.id,
             channel: data.channel,
             capability: data.capability,
           },
           new Date(),
           getInstagramNativeConfig(),
+          getZernioClient(),
+          getServerEnv().INSTAGRAM_PROVIDER,
         ),
       ),
   )
@@ -190,6 +207,7 @@ export const disconnectSocialConnection = createServerFn({ method: 'POST' })
         getTregClient(),
         context.workspace.id,
         data.channel,
+        getZernioClient(),
       ),
     )
     return { disconnected }
@@ -214,6 +232,7 @@ export const publishContentItem = createServerFn({ method: 'POST' })
           bucket: getMediaBucket(),
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
+          zernio: getZernioClient(),
         },
         {
           organizationId: context.workspace.id,
@@ -239,6 +258,7 @@ export const pollPublishJob = createServerFn({ method: 'POST' })
           bucket: getMediaBucket(),
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
+          zernio: getZernioClient(),
         },
         context.workspace.id,
         data.jobId,
