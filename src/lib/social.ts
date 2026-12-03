@@ -235,6 +235,22 @@ export type SocialPublishProviderState = {
   note?: string
   /** Zernio post ID (`post._id`) while polling an async publish. */
   zernioPostId?: string
+  /**
+   * Pending Zernio create-post payload saved when `POST /v1/posts` times out
+   * while Zernio is still publishing, so polling can safely replay with the
+   * exact same `Idempotency-Key` without creating duplicates.
+   */
+  zernioPendingRequest?: {
+    idempotencyKey: string
+    content: string
+    mediaItems?: Array<{ type: 'image' | 'video'; url: string }>
+    platforms: Array<{
+      platform: string
+      accountId: string
+      platformSpecificData?: Record<string, string | number | boolean>
+    }>
+    publishNow: boolean
+  }
 }
 
 /** One publication attempt (or in-flight async job) of a content item. */

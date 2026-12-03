@@ -14,7 +14,12 @@ import { socialConnection, workspaceSocialCredential } from '../db/schema'
 import { assetKind } from './content-assets'
 import type { ContentFormat } from './content'
 import { decryptToken, encryptToken } from './instagram-native.server'
-import type { SocialChannel, SocialConnection, SocialConnectionMeta } from './social'
+import type {
+  SocialChannel,
+  SocialConnection,
+  SocialConnectionMeta,
+  SocialPublishProviderState,
+} from './social'
 import type { PublishContext, PublishStepResult } from './social-publishers.server'
 import { SocialPublishingError } from './treg.server'
 
@@ -22,7 +27,22 @@ export const DEFAULT_ZERNIO_BASE_URL = 'https://zernio.com/api/v1'
 export const ZERNIO_CALLBACK_PATH = '/api/social/zernio/callback'
 
 const DEFAULT_TIMEOUT_MS = 45_000
+const PUBLISH_TIMEOUT_MS = 90_000
 const UPLOAD_TIMEOUT_MS = 90_000
+
+class ZernioTimeoutError extends SocialPublishingError {
+  constructor() {
+    super('Tempo esgotado ao falar com o provedor de redes sociais.')
+    this.name = 'ZernioTimeoutError'
+  }
+}
+
+class ZernioInProgressError extends SocialPublishingError {
+  constructor() {
+    super('A publicação ainda está sendo processada pelo provedor de redes sociais.')
+    this.name = 'ZernioInProgressError'
+  }
+}
 
 export type ZernioPlatform = 'instagram' | 'tiktok' | 'youtube' | 'linkedin' | 'twitter'
 
@@ -244,7 +264,7 @@ export function createZernioClient(config: ZernioClientConfig): ZernioClient | n
       return { status: res.status, data }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new SocialPublishingError('Tempo esgotado ao falar com o provedor de redes sociais.')
+        throw new ZernioTimeoutError()
       }
       throw new SocialPublishingError('Falha de rede ao falar com o provedor de redes sociais.')
     } finally {
@@ -420,6 +440,7 @@ export function createZernioClient(config: ZernioClientConfig): ZernioClient | n
     async createPost(input): Promise<ZernioPostResult> {
       const res = await requestJson('/posts', {
         method: 'POST',
+        timeoutMs: PUBLISH_TIMEOUT_MS,
         headers: input.idempotencyKey ? { 'Idempotency-Key': input.idempotencyKey } : undefined,
         body: {
           content: input.content,
@@ -428,11 +449,16 @@ export function createZernioClient(config: ZernioClientConfig): ZernioClient | n
           publishNow: input.publishNow,
         },
       })
-      // 409 duplicate content within 24h returns details.existingPostId — fetch it.
+      // 409 can mean either:
+      // 1) duplicate content within 24h (`details.existingPostId`) -> fetch it, or
+      // 2) an in-flight idempotent request still executing on Zernio -> keep polling.
       if (res.status === 409) {
         const existingId = asString(asRecord(asRecord(res.data)?.details)?.existingPostId)
         if (existingId) {
           return this.getPost(existingId)
+        }
+        if (input.idempotencyKey) {
+          throw new ZernioInProgressError()
         }
       }
       if (res.status !== 207) {
@@ -624,7 +650,9 @@ export async function completeZernioOAuthCallback(
 // Publisher adapter for `provider = 'zernio'`
 // ---------------------------------------------------------------------------
 
-function buildZernioPlatformSpecificData(ctx: PublishContext): Record<string, unknown> | undefined {
+function buildZernioPlatformSpecificData(
+  ctx: PublishContext,
+): Record<string, string | number | boolean> | undefined {
   if (ctx.connection.channel === 'instagram') {
     if (ctx.item.format === 'story') return { contentType: 'story' }
     return undefined
@@ -650,19 +678,24 @@ function buildZernioPlatformSpecificData(ctx: PublishContext): Record<string, un
 function mapZernioPostToStepResult(
   channel: SocialChannel,
   post: ZernioPostResult,
-  prevState: PublishContext['item'] extends never ? never : Record<string, unknown>,
+  prevState: SocialPublishProviderState,
 ): PublishStepResult {
   const targetPlatform = toZernioPlatform(channel)
   const entry =
     post.platforms.find((p) => p.platform.toLowerCase() === targetPlatform) ?? post.platforms[0]
   const status = entry?.status ?? post.status
+  const nextState: SocialPublishProviderState = {
+    ...prevState,
+    zernioPostId: post.id,
+    zernioPendingRequest: undefined,
+  }
 
   if (status === 'published') {
     return {
       status: 'published',
       remotePostId: entry?.platformPostId ?? post.id,
       publishedUrl: entry?.platformPostUrl ?? null,
-      providerState: { ...prevState, zernioPostId: post.id },
+      providerState: nextState,
     }
   }
   if (status === 'failed' || post.status === 'failed') {
@@ -674,7 +707,7 @@ function mapZernioPostToStepResult(
     status: 'processing',
     stage: 'Processando publicação na rede social…',
     nextPollDelayMs: 15_000,
-    providerState: { ...prevState, zernioPostId: post.id },
+    providerState: nextState,
   }
 }
 
@@ -706,7 +739,7 @@ export async function publishViaZernio(
   }
 
   const platformSpecificData = buildZernioPlatformSpecificData(ctx)
-  const post = await client.createPost({
+  const createInput = {
     content: ctx.item.body.trim(),
     mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
     platforms: [
@@ -718,22 +751,72 @@ export async function publishViaZernio(
     ],
     publishNow: true,
     idempotencyKey: `zora-${ctx.jobId}`,
-  })
+  }
 
-  return mapZernioPostToStepResult(ctx.connection.channel, post, {})
+  try {
+    const post = await client.createPost(createInput)
+    return mapZernioPostToStepResult(ctx.connection.channel, post, {})
+  } catch (error) {
+    if (error instanceof ZernioTimeoutError || error instanceof ZernioInProgressError) {
+      return {
+        status: 'processing',
+        stage: 'Aguardando confirmação da publicação na rede social…',
+        nextPollDelayMs: 15_000,
+        providerState: {
+          zernioPendingRequest: {
+            idempotencyKey: createInput.idempotencyKey,
+            content: createInput.content,
+            mediaItems: createInput.mediaItems,
+            platforms: createInput.platforms,
+            publishNow: createInput.publishNow,
+          },
+        },
+      }
+    }
+    throw error
+  }
 }
 
 export async function pollZernioPost(
   client: ZernioClient,
   channel: SocialChannel,
-  prevState: { zernioPostId?: string },
+  prevState: SocialPublishProviderState,
 ): Promise<PublishStepResult> {
   const postId = prevState.zernioPostId
-  if (!postId) {
-    throw new SocialPublishingError('Identificador da publicação ausente para acompanhamento.')
+  if (postId) {
+    const post = await client.getPost(postId)
+    return mapZernioPostToStepResult(channel, post, prevState)
   }
-  const post = await client.getPost(postId)
-  return mapZernioPostToStepResult(channel, post, prevState)
+
+  const pending = prevState.zernioPendingRequest
+  if (pending) {
+    try {
+      const post = await client.createPost({
+        content: pending.content,
+        mediaItems: pending.mediaItems,
+        platforms: pending.platforms.map((entry) => ({
+          platform: entry.platform as ZernioPlatform,
+          accountId: entry.accountId,
+          ...(entry.platformSpecificData ? { platformSpecificData: entry.platformSpecificData } : {}),
+        })),
+        publishNow: pending.publishNow,
+        idempotencyKey: pending.idempotencyKey,
+      })
+      return mapZernioPostToStepResult(channel, post, prevState)
+    } catch (error) {
+      if (error instanceof ZernioTimeoutError || error instanceof ZernioInProgressError) {
+        return {
+          status: 'processing',
+          stage: 'Aguardando confirmação da publicação na rede social…',
+          nextPollDelayMs: 15_000,
+          providerState: prevState,
+        }
+      }
+      throw error
+    }
+  }
+
+  throw new SocialPublishingError('Identificador da publicação ausente para acompanhamento.')
 }
 
 export function inferZernioFormat(

@@ -439,17 +439,6 @@ async function advanceProcessingJob(
     return { job: failed, item: null }
   }
 
-  const publisher = (deps.publishers ?? SOCIAL_PUBLISHERS)[job.channel]
-  if (!publisher.poll) {
-    const failed = await markJobFailed(
-      deps.db,
-      job.id,
-      'Este canal não possui etapa de acompanhamento assíncrono.',
-      now,
-    )
-    return { job: failed, item: null }
-  }
-
   const item = await getContentItem(deps.db, job.organizationId, job.contentItemId)
   if (!item) {
     const failed = await markJobFailed(deps.db, job.id, 'O item de conteúdo foi excluído.', now)
@@ -462,6 +451,17 @@ async function advanceProcessingJob(
       deps.db,
       job.id,
       'A conta da rede social foi desconectada durante o processamento.',
+      now,
+    )
+    return { job: failed, item: null }
+  }
+
+  const publisher = (deps.publishers ?? SOCIAL_PUBLISHERS)[job.channel]
+  if (connection.provider !== 'zernio' && !publisher.poll) {
+    const failed = await markJobFailed(
+      deps.db,
+      job.id,
+      'Este canal não possui etapa de acompanhamento assíncrono.',
       now,
     )
     return { job: failed, item: null }
@@ -496,6 +496,16 @@ async function advanceProcessingJob(
       const failed = await markJobFailed(deps.db, claimed.id, readableError(error), now)
       return { job: failed, item: null }
     }
+  }
+
+  if (!publisher.poll) {
+    const failed = await markJobFailed(
+      deps.db,
+      claimed.id,
+      'Este canal não possui etapa de acompanhamento assíncrono.',
+      now,
+    )
+    return { job: failed, item: null }
   }
 
   const { treg, getPublicAssetUrl } = resolvePublishClient(deps, connection, now)

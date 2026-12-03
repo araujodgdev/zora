@@ -386,4 +386,155 @@ describe('zernio fallback integration', () => {
     await fallback!.listAccounts('prof_1')
     expect(lastAuthHeader).toBe('Bearer sk_system_default_1111')
   })
+
+  it('recovers via idempotent polling when POST /v1/posts times out while Zernio finishes publishing', async () => {
+    const bucket = fakeBucket()
+
+    let postCalls = 0
+    const seenIdempotencyKeys: Array<string | null> = []
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const headers = new Headers(init?.headers)
+
+      if (url.endsWith('/profiles') && method === 'POST') {
+        return new Response(JSON.stringify({ profile: { _id: 'prof_to' } }), { status: 201 })
+      }
+      if (url.includes('/connect/instagram') && method === 'GET') {
+        return new Response(JSON.stringify({ authUrl: 'https://zernio.com/oauth/to' }), { status: 200 })
+      }
+      if (url.endsWith('/media/presign') && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            uploadUrl: 'https://upload.zernio.test/put-to',
+            publicUrl: 'https://cdn.zernio.test/media/to.jpg',
+          }),
+          { status: 200 },
+        )
+      }
+      if (url === 'https://upload.zernio.test/put-to' && method === 'PUT') {
+        return new Response(null, { status: 200 })
+      }
+      if (url.endsWith('/posts') && method === 'POST') {
+        postCalls += 1
+        seenIdempotencyKeys.push(headers.get('Idempotency-Key'))
+        if (postCalls === 1) {
+          const abortErr = new Error('The operation was aborted')
+          abortErr.name = 'AbortError'
+          throw abortErr
+        }
+        if (postCalls === 2) {
+          return new Response(
+            JSON.stringify({ error: 'Idempotent request still in progress' }),
+            { status: 409 },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            post: {
+              _id: 'zpost_recovered',
+              status: 'published',
+              platforms: [
+                {
+                  platform: 'instagram',
+                  accountId: 'acc_ig_to',
+                  status: 'published',
+                  platformPostId: 'ig_live_recovered',
+                  platformPostUrl: 'https://www.instagram.com/p/RECOVERED/',
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
+    const zernio = createZernioClient({
+      apiKey: 'sk_test_zernio',
+      appUrl: APP_URL,
+      fetch: mockFetch,
+    })!
+
+    const t0 = new Date('2026-12-03T12:00:00Z')
+    const started = await startChannelConnection(
+      db,
+      null,
+      { organizationId: 'org-1', workspaceName: 'Zora Studio', userId: 'u-1', channel: 'instagram' },
+      t0,
+      null,
+      zernio,
+    )
+    await completeZernioOAuthCallback(
+      db,
+      zernio,
+      {
+        state: started.state,
+        connected: 'true',
+        accountId: 'acc_ig_to',
+        username: 'zora.studio',
+        profileId: 'prof_to',
+        error: null,
+      },
+      t0,
+    )
+
+    await db.insert(contentItem).values({
+      id: 'item-to-1',
+      organizationId: 'org-1',
+      title: 'Post lento no Instagram',
+      channel: 'instagram',
+      format: 'post',
+      status: 'ready',
+      body: 'Testando recuperação de timeout',
+      assigneeId: 'u-1',
+      createdById: 'u-1',
+      createdAt: t0,
+      updatedAt: t0,
+    })
+    await db.insert(contentAsset).values({
+      id: 'asset-to-1',
+      contentItemId: 'item-to-1',
+      filename: 'foto.jpg',
+      contentType: 'image/jpeg',
+      size: 4,
+      createdById: 'u-1',
+      createdAt: t0,
+    })
+
+    // 1. Initial publish times out -> job stays `processing` instead of failing.
+    const first = await publishContentItemNow(
+      { db, bucket, treg: null, zernio },
+      { organizationId: 'org-1', itemId: 'item-to-1', userId: 'u-1', trigger: 'manual' },
+      t0,
+    )
+    expect(first?.job.status).toBe('processing')
+    expect(first?.job.providerState.zernioPendingRequest?.idempotencyKey).toBe(
+      `zora-${first!.job.id}`,
+    )
+
+    // 2. First poll gets 409 (in-progress) -> stays `processing`.
+    const second = await pollPublishJob(
+      { db, bucket, treg: null, zernio },
+      'org-1',
+      first!.job.id,
+      new Date('2026-12-03T12:00:20Z'),
+    )
+    expect(second?.job.status).toBe('processing')
+
+    // 3. Second poll replays same Idempotency-Key -> Zernio returns 200 published.
+    const third = await pollPublishJob(
+      { db, bucket, treg: null, zernio },
+      'org-1',
+      first!.job.id,
+      new Date('2026-12-03T12:00:40Z'),
+    )
+    expect(third?.job.status).toBe('published')
+    expect(third?.job.publishedUrl).toBe('https://www.instagram.com/p/RECOVERED/')
+    expect(third?.item?.status).toBe('published')
+    expect(postCalls).toBe(3)
+    expect(new Set(seenIdempotencyKeys).size).toBe(1)
+  })
 })
