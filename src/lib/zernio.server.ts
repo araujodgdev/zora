@@ -10,9 +10,10 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { Database } from '../db/client.server'
-import { socialConnection } from '../db/schema'
+import { socialConnection, workspaceSocialCredential } from '../db/schema'
 import { assetKind } from './content-assets'
 import type { ContentFormat } from './content'
+import { decryptToken, encryptToken } from './instagram-native.server'
 import type { SocialChannel, SocialConnection, SocialConnectionMeta } from './social'
 import type { PublishContext, PublishStepResult } from './social-publishers.server'
 import { SocialPublishingError } from './treg.server'
@@ -747,4 +748,197 @@ export function inferZernioFormat(
   }
   if (channel === 'tiktok' || channel === 'youtube') return 'reel'
   return 'post'
+}
+
+// ---------------------------------------------------------------------------
+// Workspace BYOK (Bring Your Own Key) encrypted storage & resolution
+// ---------------------------------------------------------------------------
+
+export type WorkspaceZernioByokInfo = {
+  hasCustomKey: boolean
+  keyHint: string | null
+}
+
+export function maskZernioApiKey(apiKey: string): string {
+  const trimmed = apiKey.trim()
+  if (trimmed.length <= 8) return '••••'
+  const prefix = trimmed.slice(0, 3)
+  const suffix = trimmed.slice(-4)
+  return `${prefix}••••${suffix}`
+}
+
+export async function getWorkspaceZernioByokInfo(
+  db: Database,
+  organizationId: string,
+): Promise<WorkspaceZernioByokInfo> {
+  const [row] = await db
+    .select({ keyHint: workspaceSocialCredential.keyHint })
+    .from(workspaceSocialCredential)
+    .where(
+      and(
+        eq(workspaceSocialCredential.organizationId, organizationId),
+        eq(workspaceSocialCredential.provider, 'zernio'),
+      ),
+    )
+    .limit(1)
+  return row ? { hasCustomKey: true, keyHint: row.keyHint } : { hasCustomKey: false, keyHint: null }
+}
+
+/**
+ * Validates a workspace's own Zernio API key against `GET /v1/profiles`,
+ * encrypts it with AES-256-GCM, and saves it for that workspace.
+ */
+export async function saveWorkspaceZernioApiKey(
+  db: Database,
+  input: {
+    organizationId: string
+    userId: string
+    apiKey: string
+    encryptionSecret: string
+    baseUrl?: string
+    appUrl: string
+    fetch?: typeof fetch
+  },
+  now: Date = new Date(),
+): Promise<WorkspaceZernioByokInfo> {
+  const trimmed = input.apiKey.trim()
+  if (trimmed.length < 10) {
+    throw new SocialPublishingError('Chave da Zernio inválida. Cole a API key completa.')
+  }
+
+  // Verify the key works before persisting.
+  const baseUrl = (input.baseUrl?.trim() || DEFAULT_ZERNIO_BASE_URL).replace(/\/+$/, '')
+  const fetchImpl = input.fetch ?? fetch
+  let res: Response
+  try {
+    res = await fetchImpl(`${baseUrl}/profiles`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${trimmed}` },
+    })
+  } catch {
+    throw new SocialPublishingError('Não foi possível validar a chave com a Zernio agora.')
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new SocialPublishingError('A chave da Zernio foi recusada. Verifique se ela está ativa.')
+  }
+  if (!res.ok) {
+    throw new SocialPublishingError(`Não foi possível validar a chave da Zernio (HTTP ${res.status}).`)
+  }
+
+  const encrypted = await encryptToken(trimmed, input.encryptionSecret)
+  const keyHint = maskZernioApiKey(trimmed)
+
+  await db
+    .insert(workspaceSocialCredential)
+    .values({
+      organizationId: input.organizationId,
+      provider: 'zernio',
+      apiKeyEncrypted: encrypted,
+      keyHint,
+      updatedById: input.userId,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [workspaceSocialCredential.organizationId, workspaceSocialCredential.provider],
+      set: {
+        apiKeyEncrypted: encrypted,
+        keyHint,
+        updatedById: input.userId,
+        updatedAt: now,
+      },
+    })
+
+  return { hasCustomKey: true, keyHint }
+}
+
+export async function removeWorkspaceZernioApiKey(
+  db: Database,
+  organizationId: string,
+): Promise<WorkspaceZernioByokInfo> {
+  await db
+    .delete(workspaceSocialCredential)
+    .where(
+      and(
+        eq(workspaceSocialCredential.organizationId, organizationId),
+        eq(workspaceSocialCredential.provider, 'zernio'),
+      ),
+    )
+  return { hasCustomKey: false, keyHint: null }
+}
+
+/**
+ * Resolves the Zernio client for a workspace: prefers the workspace's own BYOK
+ * key if configured, otherwise falls back to the platform-wide `ZERNIO_API_KEY`.
+ */
+export async function resolveWorkspaceZernioClient(
+  db: Database,
+  input: {
+    organizationId: string
+    encryptionSecret: string
+    systemApiKey?: string
+    baseUrl?: string
+    appUrl: string
+    fetch?: typeof fetch
+  },
+): Promise<ZernioClient | null> {
+  const [row] = await db
+    .select({ apiKeyEncrypted: workspaceSocialCredential.apiKeyEncrypted })
+    .from(workspaceSocialCredential)
+    .where(
+      and(
+        eq(workspaceSocialCredential.organizationId, input.organizationId),
+        eq(workspaceSocialCredential.provider, 'zernio'),
+      ),
+    )
+    .limit(1)
+
+  if (row) {
+    const customKey = await decryptToken(row.apiKeyEncrypted, input.encryptionSecret)
+    return createZernioClient({
+      apiKey: customKey,
+      baseUrl: input.baseUrl,
+      appUrl: input.appUrl,
+      fetch: input.fetch,
+    })
+  }
+
+  return createZernioClient({
+    apiKey: input.systemApiKey,
+    baseUrl: input.baseUrl,
+    appUrl: input.appUrl,
+    fetch: input.fetch,
+  })
+}
+
+export async function resolveZernioClientForPendingState(
+  db: Database,
+  state: string | null,
+  input: {
+    encryptionSecret: string
+    systemApiKey?: string
+    baseUrl?: string
+    appUrl: string
+    fetch?: typeof fetch
+  },
+): Promise<ZernioClient | null> {
+  const trimmed = state?.trim()
+  if (trimmed) {
+    const [pending] = await db
+      .select({ organizationId: socialConnection.organizationId })
+      .from(socialConnection)
+      .where(and(eq(socialConnection.provider, 'zernio'), eq(socialConnection.pendingState, trimmed)))
+      .limit(1)
+    if (pending) {
+      return resolveWorkspaceZernioClient(db, {
+        organizationId: pending.organizationId,
+        ...input,
+      })
+    }
+  }
+  return createZernioClient({
+    apiKey: input.systemApiKey,
+    baseUrl: input.baseUrl,
+    appUrl: input.appUrl,
+    fetch: input.fetch,
+  })
 }

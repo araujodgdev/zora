@@ -11,7 +11,14 @@ import {
 } from './social-connections.server'
 import { importRecentSocialPosts, syncItemSocialMetrics } from './social-metrics.server'
 import { pollPublishJob, publishContentItemNow } from './social-publish.server'
-import { completeZernioOAuthCallback, createZernioClient } from './zernio.server'
+import {
+  completeZernioOAuthCallback,
+  createZernioClient,
+  getWorkspaceZernioByokInfo,
+  removeWorkspaceZernioApiKey,
+  resolveWorkspaceZernioClient,
+  saveWorkspaceZernioApiKey,
+} from './zernio.server'
 
 const APP_URL = 'https://zora.lume.software'
 
@@ -314,5 +321,69 @@ describe('zernio fallback integration', () => {
     // Disconnect calls Zernio DELETE /v1/accounts/acc_ig_1
     await disconnectChannel(db, null, 'org-1', 'instagram', zernio)
     expect(deletedAccountId).toBe('acc_ig_1')
+  })
+
+  it('validates, encrypts, resolves, and removes workspace BYOK Zernio API keys', async () => {
+    const encSecret = '0123456789abcdef0123456789abcdef'
+    let lastAuthHeader: string | null = null
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const headers = new Headers(init?.headers)
+      lastAuthHeader = headers.get('Authorization')
+      if (lastAuthHeader === 'Bearer sk_invalid_key_0000') {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })
+      }
+      return new Response(JSON.stringify({ profiles: [] }), { status: 200 })
+    }
+
+    // Invalid key is rejected before saving.
+    await expect(
+      saveWorkspaceZernioApiKey(db, {
+        organizationId: 'org-1',
+        userId: 'u-1',
+        apiKey: 'sk_invalid_key_0000',
+        encryptionSecret: encSecret,
+        appUrl: APP_URL,
+        fetch: mockFetch,
+      }),
+    ).rejects.toThrow(/recusada/i)
+
+    // Valid BYOK key is saved encrypted and masked.
+    const saved = await saveWorkspaceZernioApiKey(db, {
+      organizationId: 'org-1',
+      userId: 'u-1',
+      apiKey: 'sk_live_customer_9876',
+      encryptionSecret: encSecret,
+      appUrl: APP_URL,
+      fetch: mockFetch,
+    })
+    expect(saved).toEqual({ hasCustomKey: true, keyHint: 'sk_••••9876' })
+    expect(await getWorkspaceZernioByokInfo(db, 'org-1')).toEqual(saved)
+
+    // Resolved client uses the workspace's BYOK key instead of the system key.
+    const resolved = await resolveWorkspaceZernioClient(db, {
+      organizationId: 'org-1',
+      encryptionSecret: encSecret,
+      systemApiKey: 'sk_system_default_1111',
+      appUrl: APP_URL,
+      fetch: mockFetch,
+    })
+    await resolved!.listAccounts('prof_1')
+    expect(lastAuthHeader).toBe('Bearer sk_live_customer_9876')
+
+    // Removing BYOK falls back to the system key.
+    await removeWorkspaceZernioApiKey(db, 'org-1')
+    expect(await getWorkspaceZernioByokInfo(db, 'org-1')).toEqual({
+      hasCustomKey: false,
+      keyHint: null,
+    })
+    const fallback = await resolveWorkspaceZernioClient(db, {
+      organizationId: 'org-1',
+      encryptionSecret: encSecret,
+      systemApiKey: 'sk_system_default_1111',
+      appUrl: APP_URL,
+      fetch: mockFetch,
+    })
+    await fallback!.listAccounts('prof_1')
+    expect(lastAuthHeader).toBe('Bearer sk_system_default_1111')
   })
 })

@@ -94,8 +94,17 @@ export type SocialMetricsDeps = {
   treg: TregClient | null
   instagramNative?: InstagramNativeConfig | null
   zernio?: ZernioClient | null
+  resolveZernioForOrg?: (organizationId: string) => Promise<ZernioClient | null>
   fetchers?: Partial<Record<SocialChannel, SocialMetricsFetcher>>
   importers?: Partial<Record<SocialChannel, SocialPostImporter>>
+}
+
+async function resolveZernioForMetrics(
+  deps: SocialMetricsDeps,
+  organizationId: string,
+): Promise<ZernioClient | null> {
+  if (deps.resolveZernioForOrg) return deps.resolveZernioForOrg(organizationId)
+  return deps.zernio ?? null
 }
 
 function resolveMetricsClient(
@@ -924,7 +933,7 @@ export async function importRecentSocialPosts(
   input: { organizationId: string; channel?: SocialChannel; limitPerChannel?: number },
   now: Date = new Date(),
 ): Promise<ImportRecentPostsResult> {
-  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) {
     return { imported: 0, importedItemIds: [], importedWithSnapshotIds: [], warnings: [] }
   }
 
@@ -948,12 +957,13 @@ export async function importRecentSocialPosts(
     let outcome: PostImportOutcome
     if (connection.provider === 'zernio') {
       const profileId = connection.accountMeta.zernioProfileId
-      if (!deps.zernio || !profileId) continue
+      const zernioClient = await resolveZernioForMetrics(deps, input.organizationId)
+      if (!zernioClient || !profileId) continue
       try {
         const fromDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
           .toISOString()
           .slice(0, 10)
-        const rows = await deps.zernio.getAnalytics({
+        const rows = await zernioClient.getAnalytics({
           profileId,
           platform: toZernioPlatform(connection.channel),
           fromDate,
@@ -1163,7 +1173,7 @@ export async function syncItemSocialMetrics(
   input: { organizationId: string; itemId: string },
   now: Date = new Date(),
 ): Promise<SyncItemMetricsResult> {
-  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) {
     return {
       snapshot: null,
       supported: false,
@@ -1213,7 +1223,8 @@ export async function syncItemSocialMetrics(
   let outcome: MetricsFetchOutcome
   if (connection.provider === 'zernio') {
     const profileId = connection.accountMeta.zernioProfileId
-    if (!deps.zernio || !profileId) {
+    const zernioClient = await resolveZernioForMetrics(deps, input.organizationId)
+    if (!zernioClient || !profileId) {
       return {
         snapshot: null,
         supported: false,
@@ -1224,7 +1235,7 @@ export async function syncItemSocialMetrics(
       const fromDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
         .toISOString()
         .slice(0, 10)
-      const rows = await deps.zernio.getAnalytics({
+      const rows = await zernioClient.getAnalytics({
         profileId,
         platform: toZernioPlatform(job.channel),
         fromDate,
@@ -1330,7 +1341,7 @@ export async function syncWorkspaceSocialMetrics(
   input: { organizationId: string; limit?: number },
   now: Date = new Date(),
 ): Promise<SyncWorkspaceMetricsResult> {
-  if (!deps.treg && !deps.instagramNative && !deps.zernio) {
+  if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) {
     return {
       checked: 0,
       updated: 0,
@@ -1426,7 +1437,7 @@ export async function runScheduledMetricsSync(
   now: Date = new Date(),
   batchLimit: number = 8,
 ): Promise<{ checked: number; updated: number; skipped: number }> {
-  if (!deps.treg && !deps.instagramNative && !deps.zernio) return { checked: 0, updated: 0, skipped: 0 }
+  if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) return { checked: 0, updated: 0, skipped: 0 }
 
   const cutoff = new Date(now.getTime() - MAX_POST_AGE_MS)
   const candidates = await deps.db

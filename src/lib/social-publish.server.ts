@@ -48,8 +48,17 @@ export type SocialPublishDeps = {
   treg: TregClient | null
   instagramNative?: InstagramNativeConfig | null
   zernio?: ZernioClient | null
+  resolveZernioForOrg?: (organizationId: string) => Promise<ZernioClient | null>
   rawFetch?: typeof fetch
   publishers?: Record<SocialChannel, SocialPublisher>
+}
+
+async function resolveZernio(
+  deps: SocialPublishDeps,
+  organizationId: string,
+): Promise<ZernioClient | null> {
+  if (deps.resolveZernioForOrg) return deps.resolveZernioForOrg(organizationId)
+  return deps.zernio ?? null
 }
 
 function resolvePublishClient(
@@ -234,7 +243,8 @@ async function executeJobStart(
   const assets = await listContentAssets(deps.db, job.organizationId, item.id)
 
   if (connection.provider === 'zernio') {
-    if (!deps.zernio) {
+    const zernioClient = await resolveZernio(deps, job.organizationId)
+    if (!zernioClient) {
       const failed = await markJobFailed(
         deps.db,
         job.id,
@@ -256,7 +266,7 @@ async function executeJobStart(
       now,
     }
     try {
-      const result = await publishViaZernio(deps.zernio, ctx)
+      const result = await publishViaZernio(zernioClient, ctx)
       return await markJobResult(deps.db, job, result, now)
     } catch (error) {
       const failed = await markJobFailed(deps.db, job.id, readableError(error), now)
@@ -469,7 +479,8 @@ async function advanceProcessingJob(
   }
 
   if (connection.provider === 'zernio') {
-    if (!deps.zernio) {
+    const zernioClient = await resolveZernio(deps, job.organizationId)
+    if (!zernioClient) {
       const failed = await markJobFailed(
         deps.db,
         claimed.id,
@@ -479,7 +490,7 @@ async function advanceProcessingJob(
       return { job: failed, item: null }
     }
     try {
-      const result = await pollZernioPost(deps.zernio, job.channel, claimed.providerState)
+      const result = await pollZernioPost(zernioClient, job.channel, claimed.providerState)
       return await markJobResult(deps.db, claimed, result, now)
     } catch (error) {
       const failed = await markJobFailed(deps.db, claimed.id, readableError(error), now)
@@ -600,7 +611,7 @@ export async function runScheduledPublishes(
     failed: 0,
     failures: [],
   }
-  if (!deps.treg && !deps.instagramNative && !deps.zernio) return summary
+  if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) return summary
 
   // 1. Advance in-flight async jobs whose poll time has arrived.
   const duePolls = await deps.db

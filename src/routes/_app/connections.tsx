@@ -3,20 +3,25 @@ import { createFileRoute } from '@tanstack/react-router'
 import {
   AlertCircle,
   ExternalLink,
+  KeyRound,
   Link2,
   Loader2,
   MoreHorizontal,
   RefreshCw,
   SlidersHorizontal,
+  Trash2,
   Unlink,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/app-shell'
 import { ChannelIconTile } from '@/components/content/channel-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import {
   Dialog,
   DialogContent,
@@ -46,6 +51,8 @@ import {
   socialResourcesQueryOptions,
   useDisconnectSocialConnection,
   usePollSocialConnection,
+  useRemoveZernioApiKey,
+  useSaveZernioApiKey,
   useSelectSocialResource,
   useStartSocialConnection,
   useSyncSocialConnections,
@@ -124,7 +131,103 @@ function ConnectionsPage() {
           />
         ))}
       </div>
+
+      <ZernioByokCard byok={data.zernioByok} />
     </div>
+  )
+}
+
+function ZernioByokCard({
+  byok,
+}: {
+  byok: { hasCustomKey: boolean; keyHint: string | null; systemConfigured: boolean }
+}) {
+  const [apiKey, setApiKey] = useState('')
+  const saveKey = useSaveZernioApiKey()
+  const removeKey = useRemoveZernioApiKey()
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = apiKey.trim()
+    if (!trimmed || saveKey.isPending) return
+    saveKey.mutate(trimmed, {
+      onSuccess: () => {
+        setApiKey('')
+        toast.success('Chave própria da Zernio salva com sucesso.')
+      },
+      onError: (error) =>
+        toast.error(errorMessage(error, 'Não foi possível validar a chave da Zernio.')),
+    })
+  }
+
+  function onRemove() {
+    removeKey.mutate(undefined, {
+      onSuccess: () => toast.success('Chave própria removida.'),
+      onError: (error) =>
+        toast.error(errorMessage(error, 'Não foi possível remover a chave da Zernio.')),
+    })
+  }
+
+  return (
+    <Card className="mt-6 flex flex-col gap-3 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <KeyRound className="text-muted-foreground size-4" />
+            <h2 className="text-sm font-medium">Chave própria da Zernio (BYOK · opcional)</h2>
+            {byok.hasCustomKey ? (
+              <Badge variant="default">Ativa · {byok.keyHint}</Badge>
+            ) : byok.systemConfigured ? (
+              <Badge variant="secondary">Usando chave padrão do Zora</Badge>
+            ) : null}
+          </div>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            Se preferir usar sua própria conta da{' '}
+            <a
+              href="https://zernio.com"
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              Zernio
+            </a>{' '}
+            neste workspace, cole sua API key abaixo. Ela é armazenada criptografada e sobrescreve a
+            chave padrão do servidor.
+          </p>
+        </div>
+        {byok.hasCustomKey ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={removeKey.isPending}
+            onClick={onRemove}
+          >
+            <Trash2 data-icon="inline-start" />
+            Remover chave
+          </Button>
+        ) : null}
+      </div>
+
+      <form onSubmit={onSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Input
+          type="password"
+          value={apiKey}
+          onChange={(event) => setApiKey(event.target.value)}
+          placeholder={
+            byok.hasCustomKey
+              ? 'Cole outra Zernio API key para substituir…'
+              : 'Cole sua Zernio API key (sk_…)'
+          }
+          aria-label="Zernio API key do workspace"
+          disabled={saveKey.isPending}
+          className="h-9 flex-1 text-sm"
+        />
+        <Button type="submit" size="sm" disabled={!apiKey.trim() || saveKey.isPending}>
+          {saveKey.isPending ? 'Validando…' : 'Salvar chave'}
+        </Button>
+      </form>
+    </Card>
   )
 }
 

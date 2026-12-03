@@ -20,7 +20,7 @@ import {
 } from './lib/social-publish.server'
 import { runScheduledMetricsSync } from './lib/social-metrics.server'
 import { createTregClient } from './lib/treg.server'
-import { createZernioClient } from './lib/zernio.server'
+import { createZernioClient, resolveWorkspaceZernioClient } from './lib/zernio.server'
 
 export { StudioEngine } from './lib/studio-engine-container.server'
 export { LightcraftEngine } from './lib/lightcraft-engine-container.server'
@@ -78,24 +78,36 @@ export default {
                 encryptionSecret: authSecret,
               })
             : null
+        const zernioApiKey =
+          workerEnv?.ZERNIO_API_KEY?.trim() || process.env.ZERNIO_API_KEY?.trim()
+        const zernioBaseUrl =
+          workerEnv?.ZERNIO_BASE_URL?.trim() || process.env.ZERNIO_BASE_URL?.trim()
         const zernio = appUrl
-          ? createZernioClient({
-              apiKey:
-                workerEnv?.ZERNIO_API_KEY?.trim() || process.env.ZERNIO_API_KEY?.trim(),
-              baseUrl:
-                workerEnv?.ZERNIO_BASE_URL?.trim() || process.env.ZERNIO_BASE_URL?.trim(),
-              appUrl,
-            })
+          ? createZernioClient({ apiKey: zernioApiKey, baseUrl: zernioBaseUrl, appUrl })
           : null
-        if (!treg && !instagramNative && !zernio) return
 
         const db = createDb(bindings.DB)
+        const resolveZernioForOrg =
+          appUrl && authSecret
+            ? (organizationId: string) =>
+                resolveWorkspaceZernioClient(db, {
+                  organizationId,
+                  encryptionSecret: authSecret,
+                  systemApiKey: zernioApiKey,
+                  baseUrl: zernioBaseUrl,
+                  appUrl,
+                })
+            : undefined
+
+        if (!treg && !instagramNative && !zernio && !resolveZernioForOrg) return
+
         const summary = await runScheduledPublishes({
           db,
           bucket: bindings.MEDIA,
           treg,
           instagramNative,
           zernio,
+          resolveZernioForOrg,
         })
         if (summary.dispatched > 0 || summary.polled > 0) {
           console.log('[cron] social publishes:', JSON.stringify(summary))
@@ -128,7 +140,7 @@ export default {
         if (scheduledDate.getUTCMinutes() % 15 === 0) {
           try {
             const metricsSummary = await runScheduledMetricsSync(
-              { db, treg, instagramNative, zernio },
+              { db, treg, instagramNative, zernio, resolveZernioForOrg },
               scheduledDate,
             )
             if (metricsSummary.checked > 0) {

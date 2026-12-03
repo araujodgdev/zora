@@ -6,6 +6,8 @@
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
+import { z } from 'zod'
+import type { Database } from '../db/client.server'
 import { authMiddleware } from './auth-middleware'
 import { getServerEnv } from './env.server'
 import { createInstagramNativeConfig } from './instagram-native.server'
@@ -38,7 +40,13 @@ import {
   TregNotConfiguredError,
   createTregClient,
 } from './treg.server'
-import { createZernioClient } from './zernio.server'
+import {
+  getWorkspaceZernioByokInfo,
+  removeWorkspaceZernioApiKey,
+  resolveWorkspaceZernioClient,
+  saveWorkspaceZernioApiKey,
+} from './zernio.server'
+import type { WorkspaceZernioByokInfo } from './zernio.server'
 
 function getTregClient() {
   const env = getServerEnv()
@@ -58,10 +66,12 @@ function getInstagramNativeConfig() {
   })
 }
 
-function getZernioClient() {
+function getZernioClientForWorkspace(db: Database, organizationId: string) {
   const env = getServerEnv()
-  return createZernioClient({
-    apiKey: env.ZERNIO_API_KEY,
+  return resolveWorkspaceZernioClient(db, {
+    organizationId,
+    encryptionSecret: env.BETTER_AUTH_SECRET,
+    systemApiKey: env.ZERNIO_API_KEY,
     baseUrl: env.ZERNIO_BASE_URL,
     appUrl: env.BETTER_AUTH_URL,
   })
@@ -84,18 +94,20 @@ export type WorkspaceConnectionsState = {
   configured: boolean
   configuredChannels: Record<SocialChannel, boolean>
   connections: Array<SocialConnection>
+  zernioByok: WorkspaceZernioByokInfo & { systemConfigured: boolean }
 }
 
 export const listSocialConnections = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
   .handler(async ({ context }): Promise<WorkspaceConnectionsState> => {
+    const env = getServerEnv()
     const treg = getTregClient()
     const instagramNative = getInstagramNativeConfig()
-    const zernio = getZernioClient()
-    const rows = await connections.listWorkspaceConnections(
-      context.db,
-      context.workspace.id,
-    )
+    const [zernio, rows, byok] = await Promise.all([
+      getZernioClientForWorkspace(context.db, context.workspace.id),
+      connections.listWorkspaceConnections(context.db, context.workspace.id),
+      getWorkspaceZernioByokInfo(context.db, context.workspace.id),
+    ])
     const configuredChannels = Object.fromEntries(
       SOCIAL_CHANNELS.map((channel) => [
         channel,
@@ -108,21 +120,47 @@ export const listSocialConnections = createServerFn({ method: 'GET' })
       configured: Object.values(configuredChannels).some(Boolean),
       configuredChannels,
       connections: rows,
+      zernioByok: { ...byok, systemConfigured: Boolean(env.ZERNIO_API_KEY) },
     }
   })
+
+export const saveZernioApiKey = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware])
+  .validator(z.object({ apiKey: z.string().trim().min(10, 'Informe uma chave válida da Zernio.').max(300) }))
+  .handler(
+    ({ context, data }): Promise<WorkspaceZernioByokInfo> =>
+      withSocialErrors(() => {
+        const env = getServerEnv()
+        return saveWorkspaceZernioApiKey(context.db, {
+          organizationId: context.workspace.id,
+          userId: context.user.id,
+          apiKey: data.apiKey,
+          encryptionSecret: env.BETTER_AUTH_SECRET,
+          baseUrl: env.ZERNIO_BASE_URL,
+          appUrl: env.BETTER_AUTH_URL,
+        })
+      }),
+  )
+
+export const removeZernioApiKey = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware])
+  .handler(
+    ({ context }): Promise<WorkspaceZernioByokInfo> =>
+      withSocialErrors(() => removeWorkspaceZernioApiKey(context.db, context.workspace.id)),
+  )
 
 export const syncSocialConnections = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .handler(
     ({ context }): Promise<Array<SocialConnection>> =>
-      withSocialErrors(() =>
+      withSocialErrors(async () =>
         connections.syncWorkspaceConnections(
           context.db,
           getTregClient(),
           context.workspace.id,
           new Date(),
           getInstagramNativeConfig(),
-          getZernioClient(),
+          await getZernioClientForWorkspace(context.db, context.workspace.id),
         ),
       ),
   )
@@ -132,7 +170,7 @@ export const startSocialConnection = createServerFn({ method: 'POST' })
   .validator(startSocialConnectionSchema)
   .handler(
     ({ context, data }): Promise<StartedChannelConnection> =>
-      withSocialErrors(() =>
+      withSocialErrors(async () =>
         connections.startChannelConnection(
           context.db,
           getTregClient(),
@@ -145,7 +183,7 @@ export const startSocialConnection = createServerFn({ method: 'POST' })
           },
           new Date(),
           getInstagramNativeConfig(),
-          getZernioClient(),
+          await getZernioClientForWorkspace(context.db, context.workspace.id),
           getServerEnv().INSTAGRAM_PROVIDER,
         ),
       ),
@@ -201,13 +239,13 @@ export const disconnectSocialConnection = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator(disconnectSocialConnectionSchema)
   .handler(async ({ context, data }): Promise<{ disconnected: boolean }> => {
-    const disconnected = await withSocialErrors(() =>
+    const disconnected = await withSocialErrors(async () =>
       connections.disconnectChannel(
         context.db,
         getTregClient(),
         context.workspace.id,
         data.channel,
-        getZernioClient(),
+        await getZernioClientForWorkspace(context.db, context.workspace.id),
       ),
     )
     return { disconnected }
@@ -225,14 +263,14 @@ export const publishContentItem = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator(publishContentItemSchema)
   .handler(async ({ context, data }): Promise<PublishNowResult> => {
-    const result = await withSocialErrors(() =>
+    const result = await withSocialErrors(async () =>
       publishing.publishContentItemNow(
         {
           db: context.db,
           bucket: getMediaBucket(),
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
-          zernio: getZernioClient(),
+          zernio: await getZernioClientForWorkspace(context.db, context.workspace.id),
         },
         {
           organizationId: context.workspace.id,
@@ -251,14 +289,14 @@ export const pollPublishJob = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator(pollPublishJobSchema)
   .handler(async ({ context, data }): Promise<PublishNowResult> => {
-    const result = await withSocialErrors(() =>
+    const result = await withSocialErrors(async () =>
       publishing.pollPublishJob(
         {
           db: context.db,
           bucket: getMediaBucket(),
           treg: getTregClient(),
           instagramNative: getInstagramNativeConfig(),
-          zernio: getZernioClient(),
+          zernio: await getZernioClientForWorkspace(context.db, context.workspace.id),
         },
         context.workspace.id,
         data.jobId,

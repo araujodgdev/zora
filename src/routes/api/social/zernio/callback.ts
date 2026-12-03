@@ -2,7 +2,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { getServerEnv } from '@/lib/env.server'
 import { getRequestServices } from '@/lib/services.server'
 import { importRecentSocialPosts } from '@/lib/social-metrics.server'
-import { completeZernioOAuthCallback, createZernioClient } from '@/lib/zernio.server'
+import {
+  completeZernioOAuthCallback,
+  resolveZernioClientForPendingState,
+} from '@/lib/zernio.server'
 
 function escapeHtml(text: string): string {
   return text
@@ -54,21 +57,26 @@ export const Route = createFileRoute('/api/social/zernio/callback')({
     handlers: {
       GET: async ({ request }) => {
         const env = getServerEnv()
-        const zernio = createZernioClient({
-          apiKey: env.ZERNIO_API_KEY,
-          baseUrl: env.ZERNIO_BASE_URL,
-          appUrl: env.BETTER_AUTH_URL,
-        })
+        const url = new URL(request.url)
+        const { db } = getRequestServices()
+        const zernio = await resolveZernioClientForPendingState(
+          db,
+          url.searchParams.get('state'),
+          {
+            encryptionSecret: env.BETTER_AUTH_SECRET,
+            systemApiKey: env.ZERNIO_API_KEY,
+            baseUrl: env.ZERNIO_BASE_URL,
+            appUrl: env.BETTER_AUTH_URL,
+          },
+        )
         if (!zernio) {
           return callbackHtml({
             ok: false,
             title: 'Integração não configurada',
-            detail: 'A chave ZERNIO_API_KEY não está configurada neste servidor.',
+            detail: 'Nenhuma chave da Zernio está configurada para este workspace.',
           })
         }
 
-        const url = new URL(request.url)
-        const { db } = getRequestServices()
         const result = await completeZernioOAuthCallback(db, zernio, {
           state: url.searchParams.get('state'),
           connected: url.searchParams.get('connected'),

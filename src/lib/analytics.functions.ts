@@ -16,10 +16,11 @@ import * as analyticsServer from './analytics.server'
 import { authMiddleware } from './auth-middleware'
 import { contentItemIdSchema } from './content'
 import { getServerEnv } from './env.server'
+import type { Database } from '../db/client.server'
 import { createInstagramNativeConfig } from './instagram-native.server'
 import * as socialMetrics from './social-metrics.server'
 import { createTregClient } from './treg.server'
-import { createZernioClient } from './zernio.server'
+import { resolveWorkspaceZernioClient } from './zernio.server'
 
 function getTregClient() {
   const env = getServerEnv()
@@ -39,10 +40,12 @@ function getInstagramNativeConfig() {
   })
 }
 
-function getZernioClient() {
+function getZernioClientForWorkspace(db: Database, organizationId: string) {
   const env = getServerEnv()
-  return createZernioClient({
-    apiKey: env.ZERNIO_API_KEY,
+  return resolveWorkspaceZernioClient(db, {
+    organizationId,
+    encryptionSecret: env.BETTER_AUTH_SECRET,
+    systemApiKey: env.ZERNIO_API_KEY,
     baseUrl: env.ZERNIO_BASE_URL,
     appUrl: env.BETTER_AUTH_URL,
   })
@@ -71,31 +74,29 @@ export const getItemAnalyticsFn = createServerFn({ method: 'GET' })
 
 export const syncWorkspaceMetricsFn = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
-  .handler(
-    ({ context }): Promise<SyncWorkspaceMetricsResult> =>
-      socialMetrics.syncWorkspaceSocialMetrics(
-        {
-          db: context.db,
-          treg: getTregClient(),
-          instagramNative: getInstagramNativeConfig(),
-          zernio: getZernioClient(),
-        },
-        { organizationId: context.workspace.id },
-      ),
+  .handler(async ({ context }): Promise<SyncWorkspaceMetricsResult> =>
+    socialMetrics.syncWorkspaceSocialMetrics(
+      {
+        db: context.db,
+        treg: getTregClient(),
+        instagramNative: getInstagramNativeConfig(),
+        zernio: await getZernioClientForWorkspace(context.db, context.workspace.id),
+      },
+      { organizationId: context.workspace.id },
+    ),
   )
 
 export const syncItemMetricsFn = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator(contentItemIdSchema)
-  .handler(
-    ({ context, data }): Promise<SyncItemMetricsResult> =>
-      socialMetrics.syncItemSocialMetrics(
-        {
-          db: context.db,
-          treg: getTregClient(),
-          instagramNative: getInstagramNativeConfig(),
-          zernio: getZernioClient(),
-        },
-        { organizationId: context.workspace.id, itemId: data.id },
-      ),
+  .handler(async ({ context, data }): Promise<SyncItemMetricsResult> =>
+    socialMetrics.syncItemSocialMetrics(
+      {
+        db: context.db,
+        treg: getTregClient(),
+        instagramNative: getInstagramNativeConfig(),
+        zernio: await getZernioClientForWorkspace(context.db, context.workspace.id),
+      },
+      { organizationId: context.workspace.id, itemId: data.id },
+    ),
   )

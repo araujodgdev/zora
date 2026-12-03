@@ -19,6 +19,8 @@ import {
   pollPublishJob,
   pollSocialConnection,
   publishContentItem,
+  removeZernioApiKey,
+  saveZernioApiKey,
   selectSocialResource,
   startSocialConnection,
   syncSocialConnections,
@@ -103,6 +105,24 @@ export function useDisconnectSocialConnection() {
   return useMutation({
     mutationFn: (channel: SocialChannel) =>
       disconnectSocialConnection({ data: { channel } }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: socialKeys.connections() }),
+  })
+}
+
+export function useSaveZernioApiKey() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (apiKey: string) => saveZernioApiKey({ data: { apiKey } }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: socialKeys.connections() }),
+  })
+}
+
+export function useRemoveZernioApiKey() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => removeZernioApiKey(),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: socialKeys.connections() }),
   })

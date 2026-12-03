@@ -348,6 +348,26 @@ export const socialOauthToken = sqliteTable('social_oauth_token', {
 })
 
 /**
+ * Optional workspace-level BYOK API credentials (e.g. a workspace's own
+ * Zernio API key), encrypted with AES-256-GCM. When present, overrides the
+ * platform-wide secret for that workspace.
+ */
+export const workspaceSocialCredential = sqliteTable(
+  'workspace_social_credential',
+  {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: ['zernio'] }).notNull(),
+    apiKeyEncrypted: text('api_key_encrypted').notNull(),
+    keyHint: text('key_hint').notNull(),
+    updatedById: text('updated_by_id').references(() => user.id, { onDelete: 'set null' }),
+    updatedAt: instant('updated_at').notNull().default(now),
+  },
+  (table) => [primaryKey({ columns: [table.organizationId, table.provider] })],
+)
+
+/**
  * One publication attempt for a content item (manual, scheduled by the Cron
  * Trigger, or triggered via MCP). Long-running video publishes persist their
  * remote handle in `providerState` with `status = 'processing'` and finish on
