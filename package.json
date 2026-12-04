@@ -35,6 +35,7 @@
     "@ai-sdk/anthropic": "^4.0.111",
     "@ai-sdk/react": "^4.0.189",
     "@better-auth/drizzle-adapter": "1.7.25",
+    "@better-auth/expo": "1.7.25",
     "@better-auth/mcp": "1.7.25",
     "@better-auth/oauth-provider": "1.7.25",
     "@cloudflare/ai-chat": "^0.12.3",

@@ -45,6 +45,7 @@ import { Route as ApiDesignsDesignIdIndexRouteImport } from './routes/api/design
 import { Route as ApiDesignsDesignIdPreviewRouteImport } from './routes/api/designs/$designId/preview'
 import { Route as ApiDesignsDesignIdSourceRouteImport } from './routes/api/designs/$designId/source'
 import { Route as ApiDesignsDesignIdVersionsRouteImport } from './routes/api/designs/$designId/versions'
+import { Route as ApiMobileV1SplatRouteImport } from './routes/api/mobile/v1/$'
 import { Route as ApiPhotoEditsEditIdIndexRouteImport } from './routes/api/photo-edits/$editId/index'
 import { Route as ApiPhotoEditsEditIdOriginalRouteImport } from './routes/api/photo-edits/$editId/original'
 import { Route as ApiPhotoEditsEditIdPreviewRouteImport } from './routes/api/photo-edits/$editId/preview'
@@ -239,6 +240,11 @@ const ApiDesignsDesignIdVersionsRoute =
     path: '/api/designs/$designId/versions',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiMobileV1SplatRoute = ApiMobileV1SplatRouteImport.update({
+  id: '/api/mobile/v1/$',
+  path: '/api/mobile/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPhotoEditsEditIdIndexRoute =
   ApiPhotoEditsEditIdIndexRouteImport.update({
     id: '/api/photo-edits/$editId/',
@@ -334,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/api/designs/$designId/preview': typeof ApiDesignsDesignIdPreviewRoute
   '/api/designs/$designId/source': typeof ApiDesignsDesignIdSourceRoute
   '/api/designs/$designId/versions': typeof ApiDesignsDesignIdVersionsRoute
+  '/api/mobile/v1/$': typeof ApiMobileV1SplatRoute
   '/api/photo-edits/$editId/original': typeof ApiPhotoEditsEditIdOriginalRoute
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
@@ -381,6 +388,7 @@ export interface FileRoutesByTo {
   '/api/designs/$designId/preview': typeof ApiDesignsDesignIdPreviewRoute
   '/api/designs/$designId/source': typeof ApiDesignsDesignIdSourceRoute
   '/api/designs/$designId/versions': typeof ApiDesignsDesignIdVersionsRoute
+  '/api/mobile/v1/$': typeof ApiMobileV1SplatRoute
   '/api/photo-edits/$editId/original': typeof ApiPhotoEditsEditIdOriginalRoute
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
@@ -430,6 +438,7 @@ export interface FileRoutesById {
   '/api/designs/$designId/preview': typeof ApiDesignsDesignIdPreviewRoute
   '/api/designs/$designId/source': typeof ApiDesignsDesignIdSourceRoute
   '/api/designs/$designId/versions': typeof ApiDesignsDesignIdVersionsRoute
+  '/api/mobile/v1/$': typeof ApiMobileV1SplatRoute
   '/api/photo-edits/$editId/original': typeof ApiPhotoEditsEditIdOriginalRoute
   '/api/photo-edits/$editId/preview': typeof ApiPhotoEditsEditIdPreviewRoute
   '/api/photo-edits/$editId/settings': typeof ApiPhotoEditsEditIdSettingsRoute
@@ -479,6 +488,7 @@ export interface FileRouteTypes {
     | '/api/designs/$designId/preview'
     | '/api/designs/$designId/source'
     | '/api/designs/$designId/versions'
+    | '/api/mobile/v1/$'
     | '/api/photo-edits/$editId/original'
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
@@ -526,6 +536,7 @@ export interface FileRouteTypes {
     | '/api/designs/$designId/preview'
     | '/api/designs/$designId/source'
     | '/api/designs/$designId/versions'
+    | '/api/mobile/v1/$'
     | '/api/photo-edits/$editId/original'
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
@@ -574,6 +585,7 @@ export interface FileRouteTypes {
     | '/api/designs/$designId/preview'
     | '/api/designs/$designId/source'
     | '/api/designs/$designId/versions'
+    | '/api/mobile/v1/$'
     | '/api/photo-edits/$editId/original'
     | '/api/photo-edits/$editId/preview'
     | '/api/photo-edits/$editId/settings'
@@ -614,6 +626,7 @@ export interface RootRouteChildren {
   ApiDesignsDesignIdPreviewRoute: typeof ApiDesignsDesignIdPreviewRoute
   ApiDesignsDesignIdSourceRoute: typeof ApiDesignsDesignIdSourceRoute
   ApiDesignsDesignIdVersionsRoute: typeof ApiDesignsDesignIdVersionsRoute
+  ApiMobileV1SplatRoute: typeof ApiMobileV1SplatRoute
   ApiPhotoEditsEditIdOriginalRoute: typeof ApiPhotoEditsEditIdOriginalRoute
   ApiPhotoEditsEditIdPreviewRoute: typeof ApiPhotoEditsEditIdPreviewRoute
   ApiPhotoEditsEditIdSettingsRoute: typeof ApiPhotoEditsEditIdSettingsRoute
@@ -879,6 +892,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDesignsDesignIdVersionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mobile/v1/$': {
+      id: '/api/mobile/v1/$'
+      path: '/api/mobile/v1/$'
+      fullPath: '/api/mobile/v1/$'
+      preLoaderRoute: typeof ApiMobileV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/photo-edits/$editId/': {
       id: '/api/photo-edits/$editId/'
       path: '/api/photo-edits/$editId'
@@ -1009,6 +1029,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDesignsDesignIdPreviewRoute: ApiDesignsDesignIdPreviewRoute,
   ApiDesignsDesignIdSourceRoute: ApiDesignsDesignIdSourceRoute,
   ApiDesignsDesignIdVersionsRoute: ApiDesignsDesignIdVersionsRoute,
+  ApiMobileV1SplatRoute: ApiMobileV1SplatRoute,
   ApiPhotoEditsEditIdOriginalRoute: ApiPhotoEditsEditIdOriginalRoute,
   ApiPhotoEditsEditIdPreviewRoute: ApiPhotoEditsEditIdPreviewRoute,
   ApiPhotoEditsEditIdSettingsRoute: ApiPhotoEditsEditIdSettingsRoute,

@@ -1,3 +1,4 @@
+import { expo } from '@better-auth/expo'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2'
 import { mcp } from '@better-auth/mcp'
 import { betterAuth } from 'better-auth/minimal'
@@ -21,6 +22,25 @@ export function mcpResourceUrl(baseUrl: string): string {
 /** How long an invitation link works (the email says 7 days). */
 export const INVITATION_EXPIRES_IN_SECONDS = 7 * 24 * 60 * 60
 
+/** The URL scheme of the Zora mobile app (`app.json` `expo.scheme`). */
+export const MOBILE_APP_SCHEME = 'zora'
+
+/**
+ * Origins Better Auth accepts besides `baseURL`: the mobile app's deep links
+ * and Expo Go (`exp://<lan-ip>:<port>`), so Expo Go can sign in against
+ * production during development.
+ *
+ * Trusting `exp://**` also lets a password-reset or callback `redirectTo`
+ * point at any `exp://` host. Drop the `exp://` entries once the app ships
+ * from its own builds (which use `zora://`).
+ */
+export const TRUSTED_AUTH_ORIGINS: Array<string> = [
+  `${MOBILE_APP_SCHEME}://`,
+  `${MOBILE_APP_SCHEME}://*`,
+  'exp://',
+  'exp://**',
+]
+
 export type AuthEnv = Pick<
   ServerEnv,
   'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL'
@@ -40,6 +60,7 @@ export function createAuth(db: Database, env: AuthEnv, options?: CreateAuthOptio
     appName: 'Zora',
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
+    trustedOrigins: TRUSTED_AUTH_ORIGINS,
     database: drizzleAdapter(db, { provider: 'sqlite', schema: authSchema }),
     emailAndPassword: {
       enabled: true,
@@ -132,6 +153,10 @@ export function createAuth(db: Database, env: AuthEnv, options?: CreateAuthOptio
         clientRegistrationDefaultApplicationType: 'infer',
         clientRegistrationDefaultScopes: ['openid', 'profile', 'email', 'offline_access'],
       }),
+      // The Zora mobile app (Expo): it sends its origin in `expo-origin` and
+      // keeps the session cookie in the device keychain (see
+      // `@/lib/mobile-api.server`).
+      expo(),
       // Must stay last: lets auth.api calls set cookies through TanStack Start.
       tanstackStartCookies(),
     ],
