@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeTestDb, createTestDb, resetDatabase, seedWorkspace } from '../../test/db'
-import { user } from '../db/schema'
+import { contentApproval, user } from '../db/schema'
 import { createContentItemSchema } from './content'
 import { createContentAsset } from './content-assets.server'
 import type { MediaBucket, MediaObject } from './content-assets.server'
@@ -384,6 +384,14 @@ describe('social publishing and scheduled cron', () => {
       processing: 0,
       failed: 0,
       failures: [],
+      successes: [
+        expect.objectContaining({
+          organizationId: 'ws-a',
+          contentItemId: dueConnected.id,
+          channel: 'linkedin',
+          trigger: 'scheduled',
+        }),
+      ],
     })
 
     // Running a second overlapping tick must NOT re-dispatch.
@@ -394,6 +402,55 @@ describe('social publishing and scheduled cron', () => {
     expect((await getContentItem(db, 'ws-a', dueConnected.id))?.status).toBe('published')
     expect((await getContentItem(db, 'ws-a', dueUnconnected.id))?.status).toBe('scheduled')
     expect(await listItemPublishJobs(db, 'ws-a', dueUnconnected.id)).toEqual([])
+  })
+
+  it('holds scheduled items waiting for approval and publishes them once approved', async () => {
+    await seedActors()
+    const treg = makeTreg()
+    const bucket = fakeBucket()
+    await connectFakeChannel(treg, 'ws-a', 'u1', 'linkedin', 'urn:li:person:1', 'Ana')
+    const now = new Date('2026-11-19T18:00:00Z')
+    const item = await createContentItem(
+      db,
+      'ws-a',
+      'u1',
+      createContentItemSchema.parse({
+        title: 'Precisa de aprovação',
+        body: 'Texto',
+        channel: 'linkedin',
+        format: 'post',
+        status: 'scheduled',
+        scheduledAt: new Date('2026-11-19T17:55:00Z'),
+      }),
+    )
+    await db.insert(contentApproval).values({
+      contentItemId: item.id,
+      organizationId: 'ws-a',
+      status: 'pending',
+      requestedById: 'u1',
+      requestedAt: now,
+    })
+    const startMock = vi.fn().mockResolvedValue({
+      status: 'published',
+      remotePostId: 'urn:li:share:9',
+      publishedUrl: 'https://www.linkedin.com/feed/update/9',
+      providerState: {},
+    })
+    const pub: SocialPublisher = { start: startMock }
+    const publishers = { x: pub, linkedin: pub, instagram: pub, tiktok: pub, youtube: pub }
+
+    expect((await runScheduledPublishes({ db, bucket, treg, publishers }, now)).dispatched).toBe(0)
+    await expect(
+      publishContentItemNow(
+        { db, bucket, treg, publishers },
+        { organizationId: 'ws-a', itemId: item.id, userId: 'u1', trigger: 'manual' },
+        now,
+      ),
+    ).rejects.toThrow('Este item aguarda aprovação.')
+
+    await db.update(contentApproval).set({ status: 'approved' })
+    expect((await runScheduledPublishes({ db, bucket, treg, publishers }, now)).published).toBe(1)
+    expect(startMock).toHaveBeenCalledTimes(1)
   })
 
   it('collects failure details when scheduled preflight or dispatch fails', async () => {

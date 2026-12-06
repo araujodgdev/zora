@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { PageHeader } from '@/components/app-shell'
 import { ContentFilters } from '@/components/content/content-filters'
 import { ContentItemCard } from '@/components/content/content-item-card'
+import { AwaitingMyApproval } from '@/components/content/content-review'
 import { StatusBadge } from '@/components/content/status-badge'
 import { FormField } from '@/components/form-field'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -94,6 +95,7 @@ function PipelinePage() {
         </Button>
       </div>
       <div className="grid gap-4">
+        <AwaitingMyApproval />
         <ContentFilters value={search} onChange={setFilters} members={members} />
         <DragDropProvider
           sensors={contentDragSensors}

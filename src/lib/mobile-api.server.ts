@@ -24,8 +24,10 @@
  * design and photo-edit preview routes), which already authenticate with the
  * same cookie.
  */
+import { APIError } from 'better-auth/api'
 import { z } from 'zod'
 import type { Database } from '../db/client.server'
+import { deleteUserAccount } from './account-deletion.server'
 import { analyticsFiltersSchema } from './analytics'
 import * as analyticsServer from './analytics.server'
 import type { Auth } from './auth.server'
@@ -38,6 +40,16 @@ import {
   updateContentItemSchema,
 } from './content'
 import * as assets from './content-assets.server'
+import { CHANNELS } from './content'
+import { listFeedPreview } from './content-feed.server'
+import {
+  addCommentSchema,
+  decideApprovalSchema,
+  deleteCommentSchema,
+  itemReviewSchema,
+  requestApprovalSchema,
+} from './content-review'
+import * as review from './content-review.server'
 import type { MediaBucket } from './content-assets.server'
 import * as contentService from './content.server'
 import * as designs from './content-designs.server'
@@ -48,6 +60,14 @@ import { InvitationError, inviteToWorkspace } from './invitations.server'
 import type { Mailer } from './mailer.server'
 import * as photoEdits from './content-photo-edits.server'
 import { isPlatformAdmin } from './platform-admin.server'
+import {
+  createExpoPushSender,
+  pushToUsersQuietly,
+  pushTokenSchema,
+  registerPushToken,
+  unregisterPushToken,
+} from './push.server'
+import type { UserNotification } from './push.server'
 import { UnauthorizedError, findSessionState } from './session.server'
 import type { SessionUser } from './session.server'
 import {
@@ -71,7 +91,12 @@ import { canManageMembers, inviteEmailSchema } from './workspace'
 import type { Workspace } from './workspace'
 import * as workspaces from './workspace.server'
 import { NoWorkspaceError, WorkspaceRuleError } from './workspace.server'
-import { resolveWorkspaceZernioClient } from './zernio.server'
+import {
+  getWorkspaceZernioByokInfo,
+  removeWorkspaceZernioApiKey,
+  resolveWorkspaceZernioClient,
+  saveWorkspaceZernioApiKey,
+} from './zernio.server'
 
 /** What a handler gets: the request's services and its parsed parts. */
 export type MobileApiDeps = {
@@ -358,9 +383,10 @@ const syncItemMetrics: Handler = async (ctx) =>
 const listConnections: Handler = async (ctx) => {
   const treg = tregClient(ctx.env)
   const instagramNative = instagramNativeConfig(ctx.env)
-  const [zernio, rows] = await Promise.all([
+  const [zernio, rows, byok] = await Promise.all([
     zernioClient(ctx),
     connections.listWorkspaceConnections(ctx.db, ctx.workspace.id),
+    getWorkspaceZernioByokInfo(ctx.db, ctx.workspace.id),
   ])
   const configuredChannels = Object.fromEntries(
     SOCIAL_CHANNELS.map((channel) => [
@@ -374,8 +400,27 @@ const listConnections: Handler = async (ctx) => {
     configured: Object.values(configuredChannels).some(Boolean),
     configuredChannels,
     connections: rows,
+    zernioByok: { ...byok, systemConfigured: Boolean(ctx.env.ZERNIO_API_KEY) },
   }
 }
+
+/** The workspace's own Zernio API key (BYOK), as on the web's connections page. */
+const saveZernioKey: Handler = async (ctx) => {
+  const data = parse(
+    z.object({ apiKey: z.string().trim().min(10, 'Informe uma chave válida da Zernio.').max(300) }),
+    await readJson(ctx.request),
+  )
+  return saveWorkspaceZernioApiKey(ctx.db, {
+    organizationId: ctx.workspace.id,
+    userId: ctx.user.id,
+    apiKey: data.apiKey,
+    encryptionSecret: ctx.env.BETTER_AUTH_SECRET,
+    baseUrl: ctx.env.ZERNIO_BASE_URL,
+    appUrl: ctx.env.BETTER_AUTH_URL,
+  })
+}
+
+const removeZernioKey: Handler = (ctx) => removeWorkspaceZernioApiKey(ctx.db, ctx.workspace.id)
 
 const syncConnections: Handler = async (ctx) =>
   connections.syncWorkspaceConnections(
@@ -484,11 +529,170 @@ const invite: Handler = async (ctx) => {
   })
 }
 
+/** For routes that need a user but not a workspace. */
+async function signedIn(ctx: Ctx) {
+  const state = await findSessionState(ctx.auth, ctx.db, ctx.request.headers)
+  if (!state) throw new UnauthorizedError()
+  return state
+}
+
+/** This device's Expo push token, for the signed-in user (any workspace). */
+const savePushToken: PublicHandler = async (ctx) => {
+  const { user } = await signedIn(ctx)
+  await registerPushToken(ctx.db, user.id, parse(pushTokenSchema, await readJson(ctx.request)))
+  return { registered: true }
+}
+
+/** Called on sign-out, while the session is still valid. */
+const removePushToken: PublicHandler = async (ctx) => {
+  const { user } = await signedIn(ctx)
+  await unregisterPushToken(ctx.db, user.id, ctx.params.token ?? '')
+  return { removed: true }
+}
+
+/**
+ * Deletes the signed-in user's account after checking their password (see
+ * `account-deletion.server.ts` for what happens to their workspaces). Works
+ * without a workspace too, so it is routed as public and checks the session
+ * itself.
+ */
+const deleteAccount: PublicHandler = async (ctx) => {
+  const state = await signedIn(ctx)
+  const data = parse(
+    z.object({ password: z.string().min(1, 'Informe sua senha.').max(256) }),
+    await readJson(ctx.request),
+  )
+  try {
+    await ctx.auth.api.verifyPassword({
+      body: { password: data.password },
+      headers: ctx.request.headers,
+    })
+  } catch (error) {
+    // Not 401: the app signs out on 401, and the session is still valid.
+    if (error instanceof APIError) throw new HttpError(403, 'Senha incorreta.')
+    throw error
+  }
+
+  const treg = tregClient(ctx.env)
+  await deleteUserAccount(
+    {
+      db: ctx.db,
+      bucket: ctx.bucket,
+      revokeConnections: async (organizationId) => {
+        const zernio = await resolveWorkspaceZernioClient(ctx.db, {
+          organizationId,
+          encryptionSecret: ctx.env.BETTER_AUTH_SECRET,
+          systemApiKey: ctx.env.ZERNIO_API_KEY,
+          baseUrl: ctx.env.ZERNIO_BASE_URL,
+          appUrl: ctx.env.BETTER_AUTH_URL,
+        })
+        for (const row of await connections.listWorkspaceConnections(ctx.db, organizationId)) {
+          await connections
+            .disconnectChannel(ctx.db, treg, organizationId, row.channel, zernio)
+            .catch((error: unknown) => {
+              console.error('[mobile-api] could not revoke', row.channel, 'of', organizationId, error)
+            })
+        }
+      },
+    },
+    state.user.id,
+  )
+  return { deleted: true }
+}
+
 const invitationPreview: PublicHandler = async (ctx) => {
   const id = z.string().min(1).max(100).safeParse(ctx.params.invitationId)
   if (!id.success) throw new HttpError(404, 'Convite não encontrado.')
   return found(await workspaces.getInvitationPreview(ctx.db, id.data), 'Convite não encontrado.')
 }
+
+
+// ---------------------------------------------------------------------------
+// Review: comments and approval (`content-review.server.ts`)
+// ---------------------------------------------------------------------------
+
+async function notify(ctx: SignedInCtx, notice: UserNotification) {
+  await pushToUsersQuietly(ctx.db, createExpoPushSender({ accessToken: ctx.env.EXPO_ACCESS_TOKEN }), [
+    notice,
+  ])
+}
+
+const getReview: Handler = async (ctx) => {
+  const { itemId } = parse(itemReviewSchema, { itemId: ctx.params.id })
+  return found(await review.getItemReview(ctx.db, ctx.workspace.id, itemId), ITEM_NOT_FOUND)
+}
+
+const addComment: Handler = async (ctx) => {
+  const body = (await readJson(ctx.request)) as Record<string, unknown>
+  const data = parse(addCommentSchema, { ...body, itemId: ctx.params.id })
+  const result = found(
+    await review.addComment(ctx.db, ctx.workspace.id, data.itemId, ctx.user, data.body),
+    ITEM_NOT_FOUND,
+  )
+  await notify(ctx, result.notice)
+  return result.review
+}
+
+const deleteComment: Handler = async (ctx) => {
+  const { commentId } = parse(deleteCommentSchema, { commentId: ctx.params.commentId })
+  return found(
+    await review.deleteComment(ctx.db, ctx.workspace.id, commentId, ctx.user.id, ctx.workspace.role),
+  )
+}
+
+const requestApproval: Handler = async (ctx) => {
+  const body = (await readJson(ctx.request)) as Record<string, unknown>
+  const data = parse(requestApprovalSchema, { ...body, itemId: ctx.params.id })
+  const result = found(
+    await review.requestApproval(ctx.db, ctx.workspace.id, data.itemId, ctx.user, data),
+    ITEM_NOT_FOUND,
+  )
+  await notify(ctx, result.notice)
+  return result.review
+}
+
+const decideApproval: Handler = async (ctx) => {
+  const body = (await readJson(ctx.request)) as Record<string, unknown>
+  const data = parse(decideApprovalSchema, { ...body, itemId: ctx.params.id })
+  const result = found(
+    await review.decideApproval(
+      ctx.db,
+      ctx.workspace.id,
+      data.itemId,
+      { ...ctx.user, role: ctx.workspace.role },
+      data,
+    ),
+    ITEM_NOT_FOUND,
+  )
+  await notify(ctx, result.notice)
+  return result.review
+}
+
+const cancelApproval: Handler = async (ctx) => {
+  const { itemId } = parse(itemReviewSchema, { itemId: ctx.params.id })
+  return found(
+    await review.cancelApproval(ctx.db, ctx.workspace.id, itemId, {
+      ...ctx.user,
+      role: ctx.workspace.role,
+    }),
+    ITEM_NOT_FOUND,
+  )
+}
+
+const listApprovals: Handler = (ctx) => review.listWorkspaceApprovals(ctx.db, ctx.workspace.id)
+
+const listMyApprovals: Handler = (ctx) =>
+  review.listAwaitingMyApproval(ctx.db, ctx.workspace.id, ctx.user.id, ctx.workspace.role)
+
+const feedChannelSchema = z.enum(CHANNELS, { message: 'Canal inválido.' })
+
+/** The grid preview of a channel (`?channel=instagram`). */
+const feedPreview: Handler = (ctx) =>
+  listFeedPreview(
+    ctx.db,
+    ctx.workspace.id,
+    parse(feedChannelSchema, ctx.url.searchParams.get('channel') ?? 'instagram'),
+  )
 
 // ---------------------------------------------------------------------------
 // Routing
@@ -505,6 +709,9 @@ type Route = {
 const ROUTES: Array<Route> = [
   { method: 'GET', path: 'session', public: true, handler: getSession },
   { method: 'GET', path: 'invitations/:invitationId', public: true, handler: invitationPreview },
+  { method: 'POST', path: 'account/delete', public: true, handler: deleteAccount },
+  { method: 'POST', path: 'push-tokens', public: true, handler: savePushToken },
+  { method: 'DELETE', path: 'push-tokens/:token', public: true, handler: removePushToken },
 
   { method: 'GET', path: 'content', handler: listContent },
   { method: 'POST', path: 'content', handler: createContent },
@@ -520,6 +727,15 @@ const ROUTES: Array<Route> = [
   { method: 'POST', path: 'content/:id/analytics/sync', handler: syncItemMetrics },
   { method: 'GET', path: 'content/:id/publish-jobs', handler: listPublishJobs },
   { method: 'POST', path: 'content/:id/publish', handler: publishItem },
+  { method: 'GET', path: 'content/:id/review', handler: getReview },
+  { method: 'POST', path: 'content/:id/comments', handler: addComment },
+  { method: 'POST', path: 'content/:id/approval', handler: requestApproval },
+  { method: 'POST', path: 'content/:id/approval/decision', handler: decideApproval },
+  { method: 'DELETE', path: 'content/:id/approval', handler: cancelApproval },
+  { method: 'DELETE', path: 'comments/:commentId', handler: deleteComment },
+  { method: 'GET', path: 'approvals', handler: listApprovals },
+  { method: 'GET', path: 'approvals/mine', handler: listMyApprovals },
+  { method: 'GET', path: 'feed', handler: feedPreview },
 
   { method: 'DELETE', path: 'assets/:assetId', handler: deleteAsset },
   { method: 'POST', path: 'designs/:designId/publish', handler: publishDesign },
@@ -541,6 +757,8 @@ const ROUTES: Array<Route> = [
   { method: 'GET', path: 'social/connections/resources', handler: listResources },
   { method: 'POST', path: 'social/connections/resource', handler: selectResource },
   { method: 'POST', path: 'social/connections/disconnect', handler: disconnect },
+  { method: 'POST', path: 'social/zernio-key', handler: saveZernioKey },
+  { method: 'DELETE', path: 'social/zernio-key', handler: removeZernioKey },
 ]
 
 /** Matches `path` against the routes; `null` when none has that shape. */
@@ -586,7 +804,8 @@ function errorResponse(error: unknown): Response {
     error instanceof designs.DesignFileError ||
     error instanceof photoEdits.PhotoEditRuleError ||
     error instanceof photoEdits.PhotoEditFileError ||
-    error instanceof WorkspaceRuleError
+    error instanceof WorkspaceRuleError ||
+    error instanceof review.ReviewRuleError
   ) {
     return json(422, error.message)
   }

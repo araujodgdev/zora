@@ -8,8 +8,16 @@
  */
 import { and, desc, eq, inArray, isNull, lte, or } from 'drizzle-orm'
 import type { Database } from '../db/client.server'
-import { contentItem, member, socialConnection, socialPublishJob, user } from '../db/schema'
+import {
+  contentApproval,
+  contentItem,
+  member,
+  socialConnection,
+  socialPublishJob,
+  user,
+} from '../db/schema'
 import type { ContentItem } from './content'
+import { approvalBlockMessage, approvalBlocksPublishing } from './content-review'
 import { assetObjectKey, listContentAssets } from './content-assets.server'
 import type { MediaBucket } from './content-assets.server'
 import { getContentItem, updateContentItem } from './content.server'
@@ -334,6 +342,15 @@ export async function publishContentItemNow(
     throw new SocialPublishingError('O canal Blog não suporta publicação direta em redes sociais.')
   }
 
+  const [approval] = await deps.db
+    .select({ status: contentApproval.status })
+    .from(contentApproval)
+    .where(eq(contentApproval.contentItemId, item.id))
+    .limit(1)
+  if (approval && approvalBlocksPublishing(approval.status)) {
+    throw new SocialPublishingError(approvalBlockMessage(approval.status))
+  }
+
   const connection = await getWorkspaceConnection(deps.db, input.organizationId, item.channel)
   if (!connection || connection.status !== 'connected') {
     throw new SocialPublishingError(
@@ -540,8 +557,57 @@ export type ScheduledPublishFailure = {
   itemTitle: string
   assigneeId: string | null
   channel: SocialChannel
+  /** Who started the job; polled jobs may be manual ones (videos). */
+  trigger: SocialPublishTrigger
   stage: 'preflight' | 'dispatch' | 'poll'
   errorMessage: string
+}
+
+/** A publication the cron saw go out (dispatched or polled to completion). */
+export type ScheduledPublishSuccess = {
+  jobId: string
+  organizationId: string
+  contentItemId: string
+  itemTitle: string
+  assigneeId: string | null
+  channel: SocialChannel
+  trigger: SocialPublishTrigger
+}
+
+/**
+ * The members told about a publication's outcome: the item's assignee (if
+ * still in the workspace), otherwise the workspace owner(s), or its admins
+ * if it has no owner.
+ */
+async function publishRecipientMembers(
+  db: Database,
+  organizationId: string,
+  assigneeId: string | null,
+): Promise<Array<{ userId: string; email: string }>> {
+  const members = await db
+    .select({
+      userId: member.userId,
+      role: member.role,
+      email: user.email,
+    })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(eq(member.organizationId, organizationId))
+
+  const assignee = assigneeId ? members.find((m) => m.userId === assigneeId) : undefined
+  if (assignee) return [assignee]
+  const owners = members.filter((m) => parseRoles(m.role).includes('owner'))
+  return owners.length > 0 ? owners : members.filter((m) => canManageMembers(m.role))
+}
+
+/** The user ids to push a publication outcome to (same rule as the email). */
+export async function resolvePublishRecipientUserIds(
+  db: Database,
+  organizationId: string,
+  assigneeId: string | null,
+): Promise<Array<string>> {
+  const members = await publishRecipientMembers(db, organizationId, assigneeId)
+  return [...new Set(members.map((m) => m.userId))]
 }
 
 /**
@@ -556,27 +622,9 @@ export async function resolvePublishFailureRecipients(
   assigneeId: string | null,
   extraRecipients: ReadonlyArray<string> = [],
 ): Promise<Array<string>> {
-  const members = await db
-    .select({
-      userId: member.userId,
-      role: member.role,
-      email: user.email,
-    })
-    .from(member)
-    .innerJoin(user, eq(user.id, member.userId))
-    .where(eq(member.organizationId, organizationId))
-
-  const chosen: Array<string> = []
-  const assignee = assigneeId ? members.find((m) => m.userId === assigneeId) : undefined
-  if (assignee?.email) {
-    chosen.push(assignee.email)
-  } else {
-    const owners = members.filter((m) => parseRoles(m.role).includes('owner'))
-    const fallback = owners.length > 0 ? owners : members.filter((m) => canManageMembers(m.role))
-    for (const m of fallback) {
-      if (m.email) chosen.push(m.email)
-    }
-  }
+  const chosen = (await publishRecipientMembers(db, organizationId, assigneeId))
+    .map((m) => m.email)
+    .filter(Boolean)
 
   const seen = new Set<string>()
   const result: Array<string> = []
@@ -598,6 +646,7 @@ export type ScheduledRunSummary = {
   processing: number
   failed: number
   failures: Array<ScheduledPublishFailure>
+  successes: Array<ScheduledPublishSuccess>
 }
 
 /**
@@ -606,8 +655,10 @@ export type ScheduledRunSummary = {
  * 2. Finds due `scheduled` items whose workspace has a connected account for
  *    their channel, claims each with a unique `scheduleKey`, and publishes.
  *
- * Items whose channel has no connected account are skipped silently so manual
- * editorial scheduling continues to work as before.
+ * Items whose channel has no connected account are skipped (the person posts
+ * them by hand; `publish-notices.server.ts` reminds them), and so are items
+ * waiting for approval or with changes requested (`content-review`): they go
+ * out on the first run after they are approved.
  */
 export async function runScheduledPublishes(
   deps: SocialPublishDeps,
@@ -620,6 +671,7 @@ export async function runScheduledPublishes(
     processing: 0,
     failed: 0,
     failures: [],
+    successes: [],
   }
   if (!deps.treg && !deps.instagramNative && !deps.zernio && !deps.resolveZernioForOrg) return summary
 
@@ -638,8 +690,20 @@ export async function runScheduledPublishes(
   for (const job of duePolls) {
     summary.polled += 1
     const outcome = await advanceProcessingJob(deps, job, now)
-    if (outcome.job.status === 'published') summary.published += 1
-    else if (outcome.job.status === 'processing') summary.processing += 1
+    if (outcome.job.status === 'published') {
+      summary.published += 1
+      const publishedItem =
+        outcome.item ?? (await getContentItem(deps.db, job.organizationId, job.contentItemId))
+      summary.successes.push({
+        jobId: outcome.job.id,
+        organizationId: job.organizationId,
+        contentItemId: job.contentItemId,
+        itemTitle: publishedItem?.title ?? 'Item de conteúdo',
+        assigneeId: publishedItem?.assigneeId ?? null,
+        channel: job.channel,
+        trigger: job.trigger,
+      })
+    } else if (outcome.job.status === 'processing') summary.processing += 1
     else if (outcome.job.status === 'failed') {
       summary.failed += 1
       const failedItem = await getContentItem(deps.db, job.organizationId, job.contentItemId)
@@ -650,6 +714,7 @@ export async function runScheduledPublishes(
         itemTitle: failedItem?.title ?? 'Item de conteúdo',
         assigneeId: failedItem?.assigneeId ?? null,
         channel: job.channel,
+        trigger: job.trigger,
         stage: 'poll',
         errorMessage: outcome.job.errorMessage ?? 'Falha ao processar publicação na rede social.',
       })
@@ -671,7 +736,14 @@ export async function runScheduledPublishes(
         eq(socialConnection.status, 'connected'),
       ),
     )
-    .where(and(eq(contentItem.status, 'scheduled'), lte(contentItem.scheduledAt, now)))
+    .leftJoin(contentApproval, eq(contentApproval.contentItemId, contentItem.id))
+    .where(
+      and(
+        eq(contentItem.status, 'scheduled'),
+        lte(contentItem.scheduledAt, now),
+        or(isNull(contentApproval.status), eq(contentApproval.status, 'approved')),
+      ),
+    )
     .limit(CRON_BATCH_LIMIT)
 
   for (const row of dueItems) {
@@ -737,6 +809,7 @@ export async function runScheduledPublishes(
         itemTitle: item.title,
         assigneeId: item.assigneeId,
         channel: item.channel,
+        trigger: 'scheduled',
         stage: 'preflight',
         errorMessage,
       })
@@ -760,8 +833,18 @@ export async function runScheduledPublishes(
     }
 
     const outcome = await executeJobStart(deps, claimed, item, connection, now)
-    if (outcome.job.status === 'published') summary.published += 1
-    else if (outcome.job.status === 'processing') summary.processing += 1
+    if (outcome.job.status === 'published') {
+      summary.published += 1
+      summary.successes.push({
+        jobId: outcome.job.id,
+        organizationId: item.organizationId,
+        contentItemId: item.id,
+        itemTitle: item.title,
+        assigneeId: item.assigneeId,
+        channel: item.channel,
+        trigger: 'scheduled',
+      })
+    } else if (outcome.job.status === 'processing') summary.processing += 1
     else if (outcome.job.status === 'failed') {
       summary.failed += 1
       summary.failures.push({
@@ -771,6 +854,7 @@ export async function runScheduledPublishes(
         itemTitle: item.title,
         assigneeId: item.assigneeId,
         channel: item.channel,
+        trigger: 'scheduled',
         stage: 'dispatch',
         errorMessage: outcome.job.errorMessage ?? 'Falha ao publicar na rede social.',
       })

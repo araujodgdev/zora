@@ -8,6 +8,8 @@ import { createDb } from './db/client.server'
 import { isAssistantPath } from './lib/assistant.server'
 import { routeAssistantRequest } from './lib/assistant-agent.server'
 import { createInstagramNativeConfig } from './lib/instagram-native.server'
+import { createExpoPushSender, pushScheduledRunOutcomes, pushToUsers } from './lib/push.server'
+import { collectPublishNotices } from './lib/publish-notices.server'
 import {
   cronErrorAlertEmail,
   parseAlertRecipients,
@@ -45,6 +47,7 @@ type CronEnv = {
   ZERNIO_API_KEY?: string
   ZERNIO_BASE_URL?: string
   OPS_ALERT_EMAIL?: string
+  EXPO_ACCESS_TOKEN?: string
 }
 
 export default {
@@ -99,6 +102,23 @@ export default {
                 })
             : undefined
 
+        const pushSender = createExpoPushSender({
+          accessToken:
+            workerEnv?.EXPO_ACCESS_TOKEN?.trim() || process.env.EXPO_ACCESS_TOKEN?.trim(),
+        })
+
+        // Reminders to post by hand and approval holds (isolated, and needed
+        // even without any publishing integration configured).
+        try {
+          const notices = await collectPublishNotices(db)
+          if (notices.length > 0) {
+            const pushed = await pushToUsers(db, pushSender, notices)
+            console.log('[cron] publish notices:', notices.length, JSON.stringify(pushed))
+          }
+        } catch (noticeError) {
+          console.error('[cron] publish notices failed:', noticeError)
+        }
+
         if (!treg && !instagramNative && !zernio && !resolveZernioForOrg) return
 
         const summary = await runScheduledPublishes({
@@ -131,6 +151,16 @@ export default {
                 appUrl,
               }),
             )
+          }
+        }
+
+        // Push to the mobile app (isolated like the metrics sync below).
+        if (summary.successes.length > 0 || summary.failures.length > 0) {
+          try {
+            const pushed = await pushScheduledRunOutcomes(db, pushSender, summary)
+            if (pushed.sent + pushed.failed > 0) console.log('[cron] push:', JSON.stringify(pushed))
+          } catch (pushError) {
+            console.error('[cron] push notifications failed:', pushError)
           }
         }
 

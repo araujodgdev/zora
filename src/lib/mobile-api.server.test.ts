@@ -1,10 +1,13 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeTestDb, createTestDb, resetDatabase } from '../../test/db'
+import { chooseHeir } from './account-deletion.server'
 import { createAuth, TRUSTED_AUTH_ORIGINS } from './auth.server'
 import type { MediaBucket } from './content-assets.server'
 import type { ServerEnv } from './env.server'
 import type { Mailer, OutgoingEmail } from './mailer.server'
 import { handleMobileApiRequest, matchMobileRoute } from './mobile-api.server'
+import { listUserPushTokens, pushScheduledRunOutcomes } from './push.server'
+import type { PushMessage } from './push.server'
 
 // The mobile app's JSON API against the real Better Auth config and an
 // in-memory D1 database.
@@ -222,6 +225,206 @@ describe('team and invitations', () => {
   })
 })
 
+/** Alice's workspace with Bob as an accepted member; both cookie headers. */
+async function sharedWorkspace() {
+  const alice = await userWithWorkspace('alice@example.com', 'Signum')
+  const bob = await signUp('bob@example.com', 'Bob')
+  const invited = await call(alice, 'POST', 'workspace/invitations', { email: 'bob@example.com' })
+  await auth.api.acceptInvitation({ body: { invitationId: invited.json.invitationId }, headers: bob })
+  return { alice, bob }
+}
+
+/** The session as stored in D1, skipping the signed cookie cache. */
+function storedSession(headers: Headers) {
+  return auth.api.getSession({ headers, query: { disableCookieCache: true } })
+}
+
+describe('account deletion', () => {
+  const password = 'correct-horse-battery'
+
+  it('needs a session and the right password', async () => {
+    expect((await call(null, 'POST', 'account/delete', { password })).status).toBe(401)
+    const headers = await userWithWorkspace('alice@example.com', 'Signum')
+    const wrong = await call(headers, 'POST', 'account/delete', { password: 'nope-nope-nope' })
+    expect(wrong).toMatchObject({ status: 403, json: { error: 'Senha incorreta.' } })
+    expect((await call(headers, 'POST', 'account/delete', {})).status).toBe(422)
+    expect((await call(headers, 'GET', 'session')).json.user).toMatchObject({ email: 'alice@example.com' })
+  })
+
+  it('deletes the user with the workspaces only they belonged to', async () => {
+    const headers = await userWithWorkspace('alice@example.com', 'Signum')
+    const created = await call(headers, 'POST', 'content', { title: 'A', channel: 'x', format: 'post' })
+    expect(created.status).toBe(201)
+
+    const deleted = await call(headers, 'POST', 'account/delete', { password })
+    expect(deleted).toMatchObject({ status: 200, json: { deleted: true } })
+    expect(await storedSession(headers)).toBeNull()
+    // The signed cookie cache may still name the user for a few minutes, but
+    // no workspace is left behind it.
+    expect((await call(headers, 'GET', 'content')).status).not.toBe(200)
+
+    // The email is free again, and nothing of the old workspace is left.
+    const again = await signUp('alice@example.com')
+    expect((await call(again, 'GET', 'session')).json.workspaces).toEqual([])
+  })
+
+  it('works for a user without a workspace', async () => {
+    const headers = await signUp('loner@example.com')
+    expect((await call(headers, 'POST', 'account/delete', { password })).status).toBe(200)
+    expect(await storedSession(headers)).toBeNull()
+  })
+
+  it('keeps shared workspaces, passing content and ownership to who stays', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const created = await call(alice, 'POST', 'content', { title: 'Da Alice', channel: 'x', format: 'post' })
+    const id = created.json.id as string
+    const pending = await call(alice, 'POST', 'workspace/invitations', { email: 'carol@example.com' })
+    expect(pending.status).toBe(200)
+
+    expect((await call(alice, 'POST', 'account/delete', { password })).status).toBe(200)
+
+    const bobId = (await call(bob, 'GET', 'session')).json.user.id
+    const item = await call(bob, 'GET', `content/${id}`)
+    expect(item.json).toMatchObject({ title: 'Da Alice', createdById: bobId })
+    const members = await call(bob, 'GET', 'workspace/members')
+    expect(members.json).toEqual([expect.objectContaining({ email: 'bob@example.com', role: 'owner' })])
+    // The invitation Alice sent survives her.
+    const invitations = await call(bob, 'GET', 'workspace/invitations')
+    expect(invitations.json).toEqual([expect.objectContaining({ email: 'carol@example.com' })])
+  })
+
+  it('chooses an owner who stays, else the oldest admin, else the oldest member', () => {
+    const row = (userId: string, role: string) => ({ id: `m-${userId}`, userId, role })
+    expect(chooseHeir([row('a', 'member'), row('b', 'owner')])).toMatchObject({
+      heir: { userId: 'b' },
+      promote: false,
+    })
+    expect(chooseHeir([row('a', 'member'), row('b', 'admin'), row('c', 'admin')])).toMatchObject({
+      heir: { userId: 'b' },
+      promote: true,
+    })
+    expect(chooseHeir([row('a', 'member'), row('b', 'member')])).toMatchObject({
+      heir: { userId: 'a' },
+      promote: true,
+    })
+  })
+})
+
+describe('push notifications', () => {
+  const token = (n: number) => `ExponentPushToken[device-${n}]`
+
+  it('registers and removes a device token, without needing a workspace', async () => {
+    expect((await call(null, 'POST', 'push-tokens', { token: token(1), platform: 'ios' })).status).toBe(401)
+    const headers = await signUp('loner@example.com')
+    const userId = (await call(headers, 'GET', 'session')).json.user.id
+    expect((await call(headers, 'POST', 'push-tokens', { token: 'nope', platform: 'ios' })).status).toBe(422)
+
+    const saved = await call(headers, 'POST', 'push-tokens', { token: token(1), platform: 'ios' })
+    expect(saved).toMatchObject({ status: 200, json: { registered: true } })
+    expect(await listUserPushTokens(db, userId)).toEqual([expect.objectContaining({ token: token(1) })])
+
+    const removed = await call(headers, 'DELETE', `push-tokens/${encodeURIComponent(token(1))}`)
+    expect(removed.json).toEqual({ removed: true })
+    expect(await listUserPushTokens(db, userId)).toEqual([])
+  })
+
+  it('moves a token to whoever signs in on the device last, and drops it with the account', async () => {
+    const alice = await signUp('alice@example.com')
+    const bob = await signUp('bob@example.com')
+    const aliceId = (await call(alice, 'GET', 'session')).json.user.id
+    const bobId = (await call(bob, 'GET', 'session')).json.user.id
+    await call(alice, 'POST', 'push-tokens', { token: token(1), platform: 'android' })
+    await call(bob, 'POST', 'push-tokens', { token: token(1), platform: 'android' })
+    expect(await listUserPushTokens(db, aliceId)).toEqual([])
+    expect(await listUserPushTokens(db, bobId)).toHaveLength(1)
+
+    // Alice cannot remove Bob's token.
+    await call(alice, 'DELETE', `push-tokens/${encodeURIComponent(token(1))}`)
+    expect(await listUserPushTokens(db, bobId)).toHaveLength(1)
+
+    await call(bob, 'POST', 'account/delete', { password: 'correct-horse-battery' })
+    expect(await listUserPushTokens(db, bobId)).toEqual([])
+  })
+
+  it('notifies scheduled outcomes to the assignee, else the owners, and forgets dead tokens', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const session = (await call(alice, 'GET', 'session')).json
+    const bobId = (await call(bob, 'GET', 'session')).json.user.id
+    await call(alice, 'POST', 'push-tokens', { token: token(1), platform: 'ios' })
+    await call(bob, 'POST', 'push-tokens', { token: token(2), platform: 'ios' })
+    await call(bob, 'POST', 'push-tokens', { token: token(3), platform: 'android' })
+
+    const sentMessages: Array<PushMessage> = []
+    const send = async (messages: Array<PushMessage>) => {
+      sentMessages.push(...messages)
+      return messages.map((message) =>
+        message.to === token(3)
+          ? { status: 'error' as const, message: 'gone', details: { error: 'DeviceNotRegistered' } }
+          : { status: 'ok' as const, id: 'ticket' },
+      )
+    }
+    const base = {
+      jobId: 'job',
+      organizationId: session.workspace.id,
+      contentItemId: 'item-1',
+      itemTitle: 'Lançamento',
+      channel: 'instagram' as const,
+    }
+    const result = await pushScheduledRunOutcomes(db, send, {
+      successes: [
+        { ...base, assigneeId: bobId, trigger: 'scheduled' },
+        // Manual jobs polled by the cron are not notified.
+        { ...base, assigneeId: bobId, trigger: 'manual' },
+      ],
+      failures: [
+        { ...base, assigneeId: null, trigger: 'scheduled', stage: 'dispatch', errorMessage: 'Token expirado.' },
+      ],
+    })
+
+    expect(sentMessages.map((message) => [message.to, message.title])).toEqual([
+      [token(2), 'Publicado no Instagram'],
+      [token(3), 'Publicado no Instagram'],
+      [token(1), 'Falha ao publicar no Instagram'],
+    ])
+    expect(sentMessages[2]).toMatchObject({
+      body: '“Lançamento”: Token expirado.',
+      data: { kind: 'publish-failed', itemId: 'item-1', workspaceId: session.workspace.id },
+    })
+    expect(result).toEqual({ sent: 2, failed: 1, removedTokens: 1 })
+    expect(await listUserPushTokens(db, bobId)).toEqual([expect.objectContaining({ token: token(2) })])
+  })
+})
+
+describe('zernio key (BYOK)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('lists, validates, saves and removes the workspace key', async () => {
+    const headers = await userWithWorkspace('alice@example.com', 'Signum')
+    const listed = await call(headers, 'GET', 'social/connections')
+    expect(listed.json.zernioByok).toEqual({ hasCustomKey: false, keyHint: null, systemConfigured: false })
+
+    expect((await call(headers, 'POST', 'social/zernio-key', { apiKey: 'short' })).status).toBe(422)
+
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 401 }))
+    const refused = await call(headers, 'POST', 'social/zernio-key', { apiKey: 'sk_refused_123456' })
+    expect(refused).toMatchObject({ status: 422 })
+    expect(refused.json.error).toContain('recusada')
+
+    vi.stubGlobal('fetch', async () => Response.json({ profiles: [] }))
+    const saved = await call(headers, 'POST', 'social/zernio-key', { apiKey: 'sk_live_1234567890' })
+    expect(saved.json).toEqual({ hasCustomKey: true, keyHint: 'sk_••••7890' })
+    expect((await call(headers, 'GET', 'social/connections')).json.zernioByok).toMatchObject({
+      hasCustomKey: true,
+      keyHint: 'sk_••••7890',
+    })
+
+    const removed = await call(headers, 'DELETE', 'social/zernio-key')
+    expect(removed.json).toEqual({ hasCustomKey: false, keyHint: null })
+  })
+})
+
 describe('analytics', () => {
   it('returns the workspace analytics for a period', async () => {
     const headers = await userWithWorkspace('alice@example.com', 'Signum')
@@ -255,5 +458,146 @@ describe('auth for the mobile app', () => {
     expect(context.trustedOrigins).toEqual(
       expect.arrayContaining(['zora://', 'zora://*', 'exp://', 'exp://**']),
     )
+  })
+})
+
+describe('review: comments and approval', () => {
+  it('keeps a comment thread and lets only the author (or an admin) delete a comment', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const id = (await call(alice, 'POST', 'content', { title: 'Post', channel: 'x', format: 'post' })).json.id
+
+    expect((await call(alice, 'POST', `content/${id}/comments`, { body: '  ' })).status).toBe(422)
+    const thread = await call(alice, 'POST', `content/${id}/comments`, { body: 'Revisa o título?' })
+    expect(thread.status).toBe(200)
+    expect(thread.json).toMatchObject({
+      approval: null,
+      comments: [{ kind: 'comment', body: 'Revisa o título?', authorName: 'Test User' }],
+    })
+    const commentId = thread.json.comments[0].id
+
+    const seen = await call(bob, 'GET', `content/${id}/review`)
+    expect(seen.json.comments).toHaveLength(1)
+    const denied = await call(bob, 'DELETE', `comments/${commentId}`)
+    expect(denied).toMatchObject({ status: 422, json: { error: 'Só quem escreveu o comentário pode apagá-lo.' } })
+    expect((await call(alice, 'DELETE', `comments/${commentId}`)).status).toBe(200)
+    expect((await call(bob, 'GET', `content/${id}/review`)).json.comments).toEqual([])
+  })
+
+  it('notifies the people involved in the item, not the author', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const bobId = (await call(bob, 'GET', 'session')).json.user.id
+    await call(bob, 'POST', 'push-tokens', { token: 'ExponentPushToken[bob]', platform: 'ios' })
+    await call(alice, 'POST', 'push-tokens', { token: 'ExponentPushToken[alice]', platform: 'ios' })
+    const id = (
+      await call(alice, 'POST', 'content', { title: 'Post', channel: 'x', format: 'post', assigneeId: bobId })
+    ).json.id
+
+    const requests: Array<Array<{ to: string; title: string; data: Record<string, string> }>> = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const messages = JSON.parse(String(init.body))
+      requests.push(messages)
+      return Response.json({ data: messages.map(() => ({ status: 'ok', id: 't' })) })
+    })
+    try {
+      await call(alice, 'POST', `content/${id}/comments`, { body: 'Olha isso' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(requests).toEqual([
+      [
+        expect.objectContaining({
+          to: 'ExponentPushToken[bob]',
+          title: 'Test User comentou em “Post”',
+          data: expect.objectContaining({ kind: 'comment', itemId: id }),
+        }),
+      ],
+    ])
+  })
+
+  it('runs an approval round: request, changes, request again, approve', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const aliceId = (await call(alice, 'GET', 'session')).json.user.id
+    const bobId = (await call(bob, 'GET', 'session')).json.user.id
+    const id = (await call(alice, 'POST', 'content', { title: 'Post', channel: 'x', format: 'post' })).json.id
+
+    // Alice is the only owner: she must name someone else.
+    const nobody = await call(alice, 'POST', `content/${id}/approval`, {})
+    expect(nobody.status).toBe(422)
+    expect((await call(alice, 'POST', `content/${id}/approval`, { reviewerId: aliceId })).status).toBe(422)
+
+    const asked = await call(alice, 'POST', `content/${id}/approval`, { reviewerId: bobId, note: 'Pode ver?' })
+    expect(asked.json.approval).toMatchObject({ status: 'pending', reviewerId: bobId, requestedById: aliceId })
+    expect((await call(bob, 'GET', 'approvals/mine')).json).toEqual([
+      expect.objectContaining({ item: expect.objectContaining({ id }) }),
+    ])
+    // The owner can decide too; she sees it in her queue as well.
+    expect((await call(alice, 'GET', 'approvals/mine')).json).toHaveLength(1)
+
+    const noNote = await call(bob, 'POST', `content/${id}/approval/decision`, { decision: 'changes_requested' })
+    expect(noNote).toMatchObject({ status: 422, json: { error: 'Diga o que precisa mudar.' } })
+    const changes = await call(bob, 'POST', `content/${id}/approval/decision`, {
+      decision: 'changes_requested',
+      note: 'Troca a foto.',
+    })
+    expect(changes.json.approval).toMatchObject({ status: 'changes_requested', decidedById: bobId })
+    // Nothing is pending any more.
+    expect(
+      (await call(bob, 'POST', `content/${id}/approval/decision`, { decision: 'approved' })).status,
+    ).toBe(422)
+
+    await call(alice, 'POST', `content/${id}/approval`, { reviewerId: bobId })
+    const approved = await call(bob, 'POST', `content/${id}/approval/decision`, { decision: 'approved' })
+    expect(approved.json.approval).toMatchObject({ status: 'approved' })
+    expect(approved.json.comments.map((entry: { kind: string }) => entry.kind)).toEqual([
+      'approval_requested',
+      'changes_requested',
+      'approval_requested',
+      'approved',
+    ])
+    expect((await call(alice, 'GET', 'approvals')).json).toEqual([
+      expect.objectContaining({ contentItemId: id, status: 'approved' }),
+    ])
+  })
+
+  it('lets a member decide only when asked, and the requester cancel', async () => {
+    const { alice, bob } = await sharedWorkspace()
+    const id = (await call(bob, 'POST', 'content', { title: 'Do Bob', channel: 'x', format: 'post' })).json.id
+    // Bob (a member) asks the owners and admins.
+    expect((await call(bob, 'POST', `content/${id}/approval`, {})).json.approval).toMatchObject({
+      status: 'pending',
+      reviewerId: null,
+    })
+    expect((await call(bob, 'GET', 'approvals/mine')).json).toEqual([])
+    const self = await call(bob, 'POST', `content/${id}/approval/decision`, { decision: 'approved' })
+    expect(self.status).toBe(422)
+
+    const canceled = await call(bob, 'DELETE', `content/${id}/approval`)
+    expect(canceled.json.approval).toBeNull()
+    expect(canceled.json.comments.at(-1)).toMatchObject({ kind: 'approval_canceled' })
+    expect((await call(alice, 'GET', 'approvals/mine')).json).toEqual([])
+  })
+})
+
+describe('feed preview', () => {
+  it('lists published and dated posts of a channel, newest first, with their cover', async () => {
+    const headers = await userWithWorkspace('alice@example.com', 'Signum')
+    const day = (n: number) => new Date(Date.UTC(2030, 0, n, 12)).toISOString()
+    const make = (title: string, extra: Record<string, unknown>) =>
+      call(headers, 'POST', 'content', { title, channel: 'instagram', format: 'post', ...extra })
+    await make('Ideia', {})
+    await make('Pronto', { status: 'ready', scheduledAt: day(3) })
+    await make('Agendado', { status: 'scheduled', scheduledAt: day(5) })
+    await make('Publicado', { status: 'published', publishedAt: day(1) })
+    await call(headers, 'POST', 'content', { title: 'Outro canal', channel: 'x', format: 'post', status: 'published' })
+
+    const feed = await call(headers, 'GET', 'feed?channel=instagram')
+    expect(feed.status).toBe(200)
+    expect(feed.json.map((tile: { item: { title: string } }) => tile.item.title)).toEqual([
+      'Agendado',
+      'Pronto',
+      'Publicado',
+    ])
+    expect(feed.json[0]).toMatchObject({ cover: null, mediaCount: 0 })
+    expect((await call(headers, 'GET', 'feed?channel=myspace')).status).toBe(422)
   })
 })

@@ -63,6 +63,9 @@ const serverEnvSchema = z.object({
   // Optional operational alert recipient(s) for cron/publish failures
   // (comma-separated verified addresses on Cloudflare Email Sending).
   OPS_ALERT_EMAIL: optionalSecret,
+  // Expo access token for the mobile app's push notifications; needed only
+  // when "Enhanced Security for Push Notifications" is on in the Expo project.
+  EXPO_ACCESS_TOKEN: optionalSecret,
 })
 
 export type ServerEnv = z.output<typeof serverEnvSchema>

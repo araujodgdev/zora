@@ -13,6 +13,7 @@ import { CHANNELS, FORMATS, STATUSES } from '../lib/content'
 import type { AssetAttribution } from '../lib/content-assets'
 import { FEATURE_FLAG_STATES } from '../lib/feature-flags'
 import { DESIGN_AUTHOR_KINDS } from '../lib/content-designs'
+import { APPROVAL_STATUSES, REVIEW_ENTRY_KINDS } from '../lib/content-review'
 import { PHOTO_EDIT_AUTHOR_KINDS } from '../lib/content-photo-edits'
 import {
   SOCIAL_CHANNELS,
@@ -535,5 +536,109 @@ export const featureFlagUser = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.flagKey, table.userId] }),
     index('feature_flag_user_user_idx').on(table.userId),
+  ],
+)
+
+export const PUSH_PLATFORMS = ['ios', 'android'] as const
+
+/**
+ * Expo push tokens of the mobile app's installs (`@/lib/push.server`). One
+ * row per device token; a token moves to whoever signs in on that device last.
+ * Notifications go to people, across all their workspaces.
+ */
+export const pushToken = sqliteTable(
+  'push_token',
+  {
+    token: text('token').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    platform: text('platform', { enum: PUSH_PLATFORMS }).notNull(),
+    createdAt: instant('created_at').notNull().default(now),
+    updatedAt: instant('updated_at').notNull().default(now),
+  },
+  (table) => [
+    index('push_token_user_idx').on(table.userId),
+    check('push_token_platform_valid', oneOf(table.platform, PUSH_PLATFORMS)),
+  ],
+)
+
+/**
+ * The approval of a content item (`@/lib/content-review`): at most one per
+ * item, the current round. Asking again resets it to `pending`. The people
+ * columns are `set null` so deleting an account never blocks on them.
+ */
+export const contentApproval = sqliteTable(
+  'content_approval',
+  {
+    contentItemId: text('content_item_id')
+      .primaryKey()
+      .references(() => contentItem.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: APPROVAL_STATUSES }).notNull(),
+    reviewerId: text('reviewer_id').references(() => user.id, { onDelete: 'set null' }),
+    requestedById: text('requested_by_id').references(() => user.id, { onDelete: 'set null' }),
+    requestedAt: instant('requested_at').notNull().default(now),
+    decidedById: text('decided_by_id').references(() => user.id, { onDelete: 'set null' }),
+    decidedAt: instant('decided_at'),
+  },
+  (table) => [
+    index('content_approval_organization_idx').on(table.organizationId),
+    index('content_approval_reviewer_idx').on(table.reviewerId),
+    check('content_approval_status_valid', oneOf(table.status, APPROVAL_STATUSES)),
+  ],
+)
+
+/**
+ * The review thread of a content item: comments and the approval steps
+ * (`kind`). A deleted account leaves its comments with no author.
+ */
+export const contentComment = sqliteTable(
+  'content_comment',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    contentItemId: text('content_item_id')
+      .notNull()
+      .references(() => contentItem.id, { onDelete: 'cascade' }),
+    authorId: text('author_id').references(() => user.id, { onDelete: 'set null' }),
+    kind: text('kind', { enum: REVIEW_ENTRY_KINDS }).notNull().default('comment'),
+    body: text('body').notNull().default(''),
+    createdAt: instant('created_at').notNull().default(now),
+  },
+  (table) => [
+    index('content_comment_item_idx').on(table.contentItemId, table.createdAt),
+    check('content_comment_kind_valid', oneOf(table.kind, REVIEW_ENTRY_KINDS)),
+  ],
+)
+
+export const PUBLISH_NOTICE_KINDS = ['manual_reminder', 'awaiting_approval'] as const
+
+/**
+ * Notices the cron sent about a scheduled item that it did not publish
+ * (`@/lib/publish-notices.server`): a reminder to post it by hand (no
+ * connected account) or a warning that it is waiting for approval. The key
+ * includes `scheduledAt`, so each notice goes once per scheduled time, and
+ * rescheduling sends it again.
+ */
+export const publishNotice = sqliteTable(
+  'publish_notice',
+  {
+    contentItemId: text('content_item_id')
+      .notNull()
+      .references(() => contentItem.id, { onDelete: 'cascade' }),
+    scheduledAt: instant('scheduled_at').notNull(),
+    kind: text('kind', { enum: PUBLISH_NOTICE_KINDS }).notNull(),
+    sentAt: instant('sent_at').notNull().default(now),
+  },
+  (table) => [
+    primaryKey({ columns: [table.contentItemId, table.scheduledAt, table.kind] }),
+    check('publish_notice_kind_valid', oneOf(table.kind, PUBLISH_NOTICE_KINDS)),
   ],
 )

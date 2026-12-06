@@ -32,6 +32,10 @@ export const contentKeys = {
   /** The saved versions of one photo edit. */
   photoEditVersions: (editId: string) =>
     [...contentKeys.all, 'photo-edit-versions', editId] as const,
+  /** The comments and approval of one item. */
+  review: (itemId: string) => [...contentKeys.all, 'review', itemId] as const,
+  /** The approvals of the workspace (badges) and the ones waiting for me. */
+  approvals: () => [...contentKeys.all, 'approvals'] as const,
 }
 
 /** Fields a drag-and-drop move can change. */
